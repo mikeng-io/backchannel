@@ -108,3 +108,23 @@ describe("protocol and skill", () => {
     expect(name).toMatch(/^[a-z0-9-]{1,64}$/);
   });
 });
+
+describe("setup installs the skill first", () => {
+  it("puts installing the skill before the wake setup, for bots and coding sessions", async () => {
+    const passkey = await claimHub();
+    for (const [handle, kind] of [
+      ["grok", "vendor"],
+      ["claude-code", "client"],
+    ] as const) {
+      const token = (
+        await pairBot({ passkey, clientName: handle, botHandle: handle, kind, scopes: ["read"] })
+      ).access_token;
+      const text = (await call(token, "guide")).text;
+      const skill = text.indexOf("## Step 1: install the Backchannel skill");
+      const wake = text.indexOf("## Step 2: get woken");
+      expect(skill).toBeGreaterThan(-1);
+      expect(wake).toBeGreaterThan(skill);
+      expect(text).toContain("https://hub.test/skill.md");
+    }
+  });
+});
