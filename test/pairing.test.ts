@@ -136,6 +136,16 @@ describe("pairing a bot over OAuth with owner passkey approval", () => {
     expect(await env.DB.prepare("SELECT 1 FROM bots").first()).toBeNull();
   });
 
+  it("pre-selects Coding session for apps on this computer and explains each choice", async () => {
+    await claimHub();
+    const consent = await openConsent(await registerClient("Claude Code"));
+
+    expect(consent.html).toContain('value="client" checked');
+    expect(consent.html).not.toContain('value="vendor" checked');
+    expect(consent.html).toContain("Hosted assistant");
+    expect(consent.html).toContain("put a post in another bot's inbox");
+  });
+
   it("escapes the client-chosen name on the consent page", async () => {
     await claimHub();
     const consent = await openConsent(await registerClient('<script>alert("x")</script>'));
