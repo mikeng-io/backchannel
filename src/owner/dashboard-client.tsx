@@ -76,7 +76,7 @@ function PostsChart({ overview }: { overview: Overview }) {
         />
         <Bar
           dataKey="posts"
-          fill="var(--primary)"
+          fill="var(--chart-1)"
           radius={[4, 4, 0, 0]}
           maxBarSize={40}
           isAnimationActive={false}
@@ -86,14 +86,14 @@ function PostsChart({ overview }: { overview: Overview }) {
   );
 }
 
-// The stock theme's chart tokens are greys, so groups differ by lightness (rejections use the
-// destructive token); the legend and the tooltip name each group, and a 2px surface-coloured
-// stroke separates the stacked segments. Stack order keeps the two lightest groups apart.
+// Chart tokens are categorical hues in a fixed order (globals.css). Stack order keeps red away
+// from orange; the legend and the tooltip name each group, and a 2px surface-coloured stroke
+// separates the stacked segments, so identity never rests on colour alone.
 const GROUPS = [
   { key: "pairing", label: "Bots", fill: "var(--chart-1)", test: /^bot\./ },
-  { key: "rejections", label: "Rejections", fill: "var(--destructive)", test: /rejected$/ },
   { key: "webhooks", label: "Webhooks", fill: "var(--chart-2)", test: /^webhook\./ },
-  { key: "owner", label: "Owner", fill: "var(--primary)", test: /^owner\./ },
+  { key: "owner", label: "Owner", fill: "var(--chart-3)", test: /^owner\./ },
+  { key: "rejections", label: "Rejections", fill: "var(--chart-4)", test: /rejected$/ },
 ] as const;
 
 const eventsConfig = Object.fromEntries(
@@ -156,9 +156,9 @@ const mentionsConfig = { count: { label: "Mentions" } } satisfies ChartConfig;
 function MentionsChart({ overview }: { overview: Overview }) {
   const { acked, seenNotAcked, unseen } = overview.mentions;
   const data = [
-    { outcome: "Acked", count: acked, fill: "var(--primary)" },
+    { outcome: "Acked", count: acked, fill: "var(--chart-1)" },
     { outcome: "Seen, not acked", count: seenNotAcked, fill: "var(--chart-2)" },
-    { outcome: "Unseen", count: unseen, fill: "var(--chart-1)" },
+    { outcome: "Unseen", count: unseen, fill: "var(--chart-3)" },
   ];
   return (
     <ChartContainer config={mentionsConfig} className="h-56 w-full">
