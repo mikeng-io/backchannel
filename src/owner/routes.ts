@@ -1,9 +1,10 @@
 import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { completeClaim, issueRegistrationOptions, type RelyingParty, setupGate } from "./claim.ts";
+import { htmlHeaders } from "../html/page.ts";
+import { completeClaim, issueRegistrationOptions, relyingParty, setupGate } from "./claim.ts";
 import { checkSetupCode } from "./setup-code.ts";
-import { claimedPage, contentSecurityPolicy, setupPage } from "./setup-page.ts";
+import { claimedPage, setupPage } from "./setup-page.ts";
 
 type Env = { Bindings: Cloudflare.Env };
 
@@ -25,11 +26,6 @@ const registrationResponse = z.looseObject({
 
 const verifyBody = setupCodeBody.extend({ response: registrationResponse });
 
-function relyingParty(c: Context<Env>): RelyingParty {
-  const url = new URL(c.req.url);
-  return { id: url.hostname, origin: url.origin };
-}
-
 const fail = (c: Context<Env>, status: 400 | 401 | 409 | 503, error: string) =>
   c.json({ error }, status);
 
@@ -40,10 +36,10 @@ export const ownerRoutes = new Hono<Env>();
 ownerRoutes.get("/setup", async (c) => {
   const nonce = crypto.randomUUID();
   const gate = await setupGate(c.env.DB, c.env.RESET_OWNER);
-  c.header("Content-Security-Policy", contentSecurityPolicy(nonce));
-  c.header("Referrer-Policy", "no-referrer");
-  c.header("Cache-Control", "no-store");
-  return gate.open ? c.html(setupPage(nonce, gate.reset)) : c.html(claimedPage(nonce), 410);
+  const headers = htmlHeaders(new Headers(), nonce);
+  return gate.open
+    ? new Response(setupPage(nonce, gate.reset), { headers })
+    : new Response(claimedPage(nonce), { status: 410, headers });
 });
 
 ownerRoutes.post("/setup/options", async (c) => {
@@ -56,7 +52,7 @@ ownerRoutes.post("/setup/options", async (c) => {
   const code = await checkSetupCode(c.env.SETUP_CODE, body.data.setupCode);
   if (!code.ok) return fail(c, codeStatus[code.code], code.code);
 
-  return c.json(await issueRegistrationOptions(c.env.DB, relyingParty(c), Date.now()));
+  return c.json(await issueRegistrationOptions(c.env.DB, relyingParty(c.req.url), Date.now()));
 });
 
 ownerRoutes.post("/setup/verify", async (c) => {
@@ -71,7 +67,13 @@ ownerRoutes.post("/setup/verify", async (c) => {
 
   // Validated above for shape; simplewebauthn validates the contents.
   const response = body.data.response as RegistrationResponseJSON;
-  const result = await completeClaim(c.env.DB, relyingParty(c), response, gate.reset, Date.now());
+  const result = await completeClaim(
+    c.env.DB,
+    relyingParty(c.req.url),
+    response,
+    gate.reset,
+    Date.now(),
+  );
   if (!result.ok) return fail(c, result.code === "already_claimed" ? 409 : 400, result.code);
 
   console.info(JSON.stringify({ evt: "owner.claimed", reset: gate.reset }));

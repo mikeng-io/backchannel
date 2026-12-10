@@ -1,0 +1,141 @@
+import {
+  AuthorizationError,
+  CimdFetchError,
+  type OAuthHelpers,
+} from "@cloudflare/workers-oauth-provider";
+import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
+import { Hono } from "hono";
+import { z } from "zod";
+import { escapeHtml, htmlHeaders, htmlPage } from "../html/page.ts";
+import { relyingParty } from "../owner/claim.ts";
+import { issueApprovalOptions, verifyOwnerApproval } from "../owner/passkey.ts";
+import {
+  allowedScopes,
+  botHandle,
+  botKind,
+  pairBot,
+  SCOPES,
+  suggestHandle,
+} from "../registry/bots.ts";
+import { consentPage } from "./consent-page.ts";
+
+type Env = { Bindings: Cloudflare.Env & { OAUTH_PROVIDER: OAuthHelpers } };
+
+const assertion = z.looseObject({
+  id: z.string().max(1024),
+  rawId: z.string().max(1024),
+  type: z.literal("public-key"),
+  response: z.looseObject({
+    clientDataJSON: z.string().max(16_384),
+    authenticatorData: z.string().max(16_384),
+    signature: z.string().max(1024),
+  }),
+  clientExtensionResults: z.looseObject({}),
+});
+
+const decision = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("deny"), handle: z.string().max(256) }),
+  z.object({
+    decision: z.literal("approve"),
+    handle: z.string().max(256),
+    botHandle,
+    kind: botKind,
+    scopes: z.array(z.enum(SCOPES)).min(1),
+    assertion,
+  }),
+]);
+
+const errorPage = (message: string, status: number) => {
+  const nonce = crypto.randomUUID();
+  return new Response(
+    htmlPage(nonce, "Pairing failed", `<h1>Pairing failed</h1><p>${escapeHtml(message)}</p>`),
+    {
+      status,
+      headers: htmlHeaders(new Headers(), nonce),
+    },
+  );
+};
+
+async function isClaimed(db: D1Database): Promise<boolean> {
+  return (await db.prepare("SELECT 1 FROM owner").first()) !== null;
+}
+
+export const pairingRoutes = new Hono<Env>();
+
+pairingRoutes.onError((err) => {
+  if (err instanceof AuthorizationError && err.redirectTo) {
+    return Response.redirect(err.redirectTo, 302);
+  }
+  if (err instanceof AuthorizationError) return errorPage(err.description, 400);
+  if (err instanceof CimdFetchError) return errorPage("This app could not be verified.", 400);
+  throw err;
+});
+
+pairingRoutes.get("/authorize", async (c) => {
+  if (!(await isClaimed(c.env.DB))) {
+    return errorPage("This Backchannel has no owner yet. Claim it at /setup first.", 409);
+  }
+  const oauth = c.env.OAUTH_PROVIDER;
+  const request = await oauth.parseAuthRequest(c.req.raw);
+  const details = await oauth.describeConsent(request);
+  const consent = await oauth.beginConsent(request);
+  const nonce = crypto.randomUUID();
+  const hubDomain = new URL(c.req.url).hostname;
+  return new Response(
+    consentPage(nonce, details, consent.handle, suggestHandle(details.clientName), hubDomain),
+    { headers: htmlHeaders(consent.headers, nonce) },
+  );
+});
+
+pairingRoutes.post("/authorize/passkey-options", async (c) => {
+  if (!(await isClaimed(c.env.DB))) return c.json({ error: "not_claimed" }, 409);
+  return c.json(await issueApprovalOptions(c.env.DB, relyingParty(c.req.url), Date.now()));
+});
+
+pairingRoutes.post("/authorize", async (c) => {
+  const body = decision.safeParse(await c.req.json().catch(() => undefined));
+  if (!body.success) return c.json({ error: "invalid_request" }, 400);
+  const oauth = c.env.OAUTH_PROVIDER;
+
+  if (body.data.decision === "deny") {
+    const denied = await oauth.denyConsent(c.req.raw, body.data.handle);
+    return Response.json({ redirectTo: denied.redirectTo }, { headers: denied.headers });
+  }
+
+  const { handle, kind, scopes } = body.data;
+  const rp = relyingParty(c.req.url);
+  // Shape validated above; simplewebauthn verifies the contents.
+  const response = body.data.assertion as AuthenticationResponseJSON;
+  if (!(await verifyOwnerApproval(c.env.DB, rp, response, Date.now()))) {
+    return c.json(
+      { error: "invalid_approval", message: "The passkey could not be verified. Try again." },
+      401,
+    );
+  }
+
+  const granted = allowedScopes(kind, scopes);
+  const approved = await oauth.approveConsent(c.req.raw, handle, { scope: granted });
+  const client = await oauth.lookupClient(approved.request.clientId);
+  const address = `${body.data.botHandle}@${rp.id}`;
+  await pairBot(
+    c.env.DB,
+    {
+      address,
+      displayName: client?.clientName?.trim() || body.data.botHandle,
+      kind,
+      scopes: granted,
+      clientId: approved.request.clientId,
+    },
+    Date.now(),
+  );
+  const { redirectTo } = await oauth.completeAuthorization({
+    request: approved.request,
+    userId: address,
+    metadata: {},
+    scope: approved.request.scope,
+    props: { bot: address },
+    revokeExistingGrants: true,
+  });
+  console.info(JSON.stringify({ evt: "bot.paired", kind, scopes: granted.length }));
+  return Response.json({ redirectTo }, { headers: approved.headers });
+});

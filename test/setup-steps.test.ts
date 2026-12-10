@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   configHasDatabaseId,
+  configHasKvId,
   findDatabaseId,
+  findKvId,
   hasSecret,
   parseWorkersDevUrl,
   withDatabaseId,
+  withKvId,
 } from "../scripts/setup-steps.ts";
 
 const config = `{
@@ -50,5 +53,24 @@ describe("setup steps", () => {
 
     expect(parseWorkersDevUrl(out)).toBe("https://backchannel.mike.workers.dev");
     expect(parseWorkersDevUrl("no url here")).toBeUndefined();
+  });
+
+  it("adds the KV namespace id to the OAUTH_KV binding once", () => {
+    const kvConfig = `{ "kv_namespaces": [{ "binding": "OAUTH_KV" }] }`;
+    const patched = withKvId(kvConfig, "kv-1");
+
+    expect(configHasKvId(kvConfig)).toBe(false);
+    expect(patched).toContain(`{ "binding": "OAUTH_KV", "id": "kv-1" }`);
+    expect(configHasKvId(patched)).toBe(true);
+    expect(() => withKvId("{}", "kv-1")).toThrow(/no/);
+  });
+
+  it("finds a KV namespace id by exact title", () => {
+    const list = JSON.stringify([
+      { id: "a", title: "backchannel-oauth-old" },
+      { id: "b", title: "backchannel-oauth" },
+    ]);
+
+    expect(findKvId(list, "backchannel-oauth")).toBe("b");
   });
 });

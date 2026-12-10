@@ -10,6 +10,12 @@ const CHALLENGE_TTL_MS = 5 * 60_000;
 
 export type RelyingParty = { id: string; origin: string };
 
+/** The hub's own origin is the WebAuthn relying party; one deployment serves one hostname. */
+export function relyingParty(requestUrl: string): RelyingParty {
+  const url = new URL(requestUrl);
+  return { id: url.hostname, origin: url.origin };
+}
+
 export type SetupGate = { open: true; reset: boolean } | { open: false };
 
 export type ClaimResult =
