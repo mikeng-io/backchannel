@@ -27,6 +27,10 @@ const routes: Record<string, Handler> = {
 
   "https://hooks.test/fail": () => status(500),
 
+  // A client metadata document behind bot protection, like chatgpt.com's for Codex.
+  "https://blocked.test/client.json": () =>
+    new Response("<html>blocked</html>", { status: 403, headers: { "content-type": "text/html" } }),
+
   // Stripe-style receiver: recomputes the HMAC in Grok-Signature with STRIPE_TEST_SECRET.
   "https://hooks.test/stripe": async (request) => {
     const match = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(request.headers.get("grok-signature") ?? "");

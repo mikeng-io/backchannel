@@ -53,6 +53,15 @@ const errorPage = (message: string, status: number) => {
   );
 };
 
+/**
+ * The app identified itself with a metadata URL (CIMD) that this hub could not load. Some sites
+ * block requests from Cloudflare, where the hub runs: chatgpt.com answers Codex's document with
+ * 403. Registering with the hub directly (DCR) avoids the fetch.
+ */
+function cimdFailureMessage(err: CimdFetchError): string {
+  return `This app could not be verified: the hub could not load its identity document ${err.metadataUrl} (${err.detail}). Some sites block requests from Cloudflare, where this hub runs. Connect the app again so that it registers with the hub directly instead. For Codex: codex mcp login <server name> --oauth-client-registration dcr`;
+}
+
 async function isClaimed(db: D1Database): Promise<boolean> {
   return (await db.prepare("SELECT 1 FROM owner").first()) !== null;
 }
@@ -60,16 +69,19 @@ async function isClaimed(db: D1Database): Promise<boolean> {
 export const pairingRoutes = new Hono<Env>();
 
 pairingRoutes.onError((err) => {
-  if (err instanceof AuthorizationError || err instanceof CimdFetchError) {
+  if (err instanceof AuthorizationError) logEvent("warn", "authorize.error", { code: err.code });
+  if (err instanceof CimdFetchError) {
     logEvent("warn", "authorize.error", {
-      code: err instanceof AuthorizationError ? err.code : "cimd_fetch_failed",
+      code: "cimd_fetch_failed",
+      client: err.metadataUrl,
+      detail: err.detail,
     });
   }
   if (err instanceof AuthorizationError && err.redirectTo) {
     return Response.redirect(err.redirectTo, 302);
   }
   if (err instanceof AuthorizationError) return errorPage(err.description, 400);
-  if (err instanceof CimdFetchError) return errorPage("This app could not be verified.", 400);
+  if (err instanceof CimdFetchError) return errorPage(cimdFailureMessage(err), 400);
   throw err;
 });
 
