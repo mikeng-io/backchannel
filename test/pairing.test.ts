@@ -195,3 +195,26 @@ describe("MCP endpoint", () => {
     expect(await res.json()).toEqual({ error: "bot_revoked" });
   });
 });
+
+describe("apps identified by a metadata URL", () => {
+  it("explains how to connect when the hub cannot load the app's document", async () => {
+    await claimHub();
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: "https://blocked.test/client.json",
+      redirect_uri: "http://127.0.0.1:33418/callback",
+      code_challenge: "x".repeat(43),
+      code_challenge_method: "S256",
+      state: "s",
+      scope: "read",
+    });
+    const res = await fetchHub(`/authorize?${query}`);
+    const html = await res.text();
+
+    expect(res.status).toBe(400);
+    expect(html).toContain(
+      "https://blocked.test/client.json (Failed to fetch client metadata: HTTP 403)",
+    );
+    expect(html).toContain("--oauth-client-registration dcr");
+  });
+});
