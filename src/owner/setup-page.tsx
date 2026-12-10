@@ -16,6 +16,12 @@ const messages = {
   invalid_request: "The request was malformed.",
 };
 const status = (text) => { document.getElementById("status").textContent = text; };
+const fail = (text) => {
+  status("");
+  document.getElementById("error-text").textContent = text;
+  document.getElementById("error").hidden = false;
+  document.getElementById("submit").disabled = false;
+};
 const post = async (path, body) => {
   const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   return { ok: res.ok, body: await res.json() };
@@ -34,21 +40,24 @@ if (fromLink) {
 
 document.getElementById("claim").addEventListener("submit", async (event) => {
   event.preventDefault();
+  document.getElementById("error").hidden = true;
+  document.getElementById("submit").disabled = true;
   const setupCode = event.target.setupCode.value.trim();
   status("Checking setup code…");
   const options = await post("/setup/options", { setupCode });
-  if (!options.ok) return status(explain(options.body));
+  if (!options.ok) return fail(explain(options.body));
 
   status("Waiting for your passkey…");
   let credential;
   try {
     credential = await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options.body) });
   } catch (err) {
-    return status("Passkey creation did not complete (" + err.name + ").");
+    return fail("Passkey creation did not complete (" + err.name + ").");
   }
 
   const result = await post("/setup/verify", { setupCode, response: credential.toJSON() });
-  status(result.ok ? "Claimed. You are the owner of this Backchannel; /setup is now closed." : explain(result.body));
+  if (!result.ok) return fail(explain(result.body));
+  status("Claimed. You are the owner of this Backchannel; /setup is now closed. Open /console to sign in.");
 });
 `;
 
@@ -86,10 +95,16 @@ export function setupPage(nonce: string, reset: boolean): string {
               <Input id="setupCode" name="setupCode" type="password" autoComplete="off" required />
             </Field>
             <Field>
-              <Button type="submit">Create passkey and claim</Button>
+              <Button id="submit" type="submit">
+                Create passkey and claim
+              </Button>
             </Field>
           </FieldGroup>
         </form>
+        <Alert id="error" variant="destructive" hidden>
+          <AlertTitle>Could not claim</AlertTitle>
+          <AlertDescription id="error-text" />
+        </Alert>
         <p id="status" role="status" className="text-sm text-muted-foreground" />
       </CardContent>
     </Card>,

@@ -12,25 +12,37 @@ import { CHOICES_ID_PREFIX, ConsentChoices } from "./consent-choices.tsx";
 const script = `
 const form = document.getElementById("approve");
 const status = (text) => { document.getElementById("status").textContent = text; };
+const submit = form.querySelector("button[type=submit]");
+const deny = document.getElementById("deny");
+const fail = (text) => {
+  status("");
+  document.getElementById("error-text").textContent = text;
+  document.getElementById("error").hidden = false;
+  submit.disabled = false;
+  deny.disabled = false;
+};
 const send = async (body) => {
   const res = await fetch("/authorize", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json();
   if (data.redirectTo) return location.assign(data.redirectTo);
-  status(data.message ?? "Unexpected error: " + data.error);
+  fail(data.message ?? "Unexpected error: " + data.error);
 };
 const handle = form.handle.value;
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  document.getElementById("error").hidden = true;
+  submit.disabled = true;
+  deny.disabled = true;
   status("Waiting for your passkey…");
   const optionsRes = await fetch("/authorize/passkey-options", { method: "POST" });
-  if (!optionsRes.ok) return status("Could not start passkey approval.");
+  if (!optionsRes.ok) return fail("Could not start passkey approval.");
   let assertion;
   try {
     const options = PublicKeyCredential.parseRequestOptionsFromJSON(await optionsRes.json());
     assertion = await navigator.credentials.get({ publicKey: options });
   } catch (err) {
-    return status("Passkey approval did not complete (" + err.name + ").");
+    return fail("Passkey approval did not complete (" + err.name + ").");
   }
   await send({
     decision: "approve",
@@ -41,7 +53,11 @@ form.addEventListener("submit", async (event) => {
     assertion: assertion.toJSON(),
   });
 });
-document.getElementById("deny").addEventListener("click", () => send({ decision: "deny", handle }));
+deny.addEventListener("click", () => {
+  submit.disabled = true;
+  deny.disabled = true;
+  return send({ decision: "deny", handle });
+});
 `;
 
 export function consentPage(
@@ -115,6 +131,10 @@ export function consentPage(
             </Field>
           </FieldGroup>
         </form>
+        <Alert id="error" variant="destructive" hidden>
+          <AlertTitle>Could not pair</AlertTitle>
+          <AlertDescription id="error-text" />
+        </Alert>
         <p id="status" role="status" className="text-sm text-muted-foreground" />
       </CardContent>
     </Card>,

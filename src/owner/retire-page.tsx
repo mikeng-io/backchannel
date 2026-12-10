@@ -1,4 +1,5 @@
 import { htmlPage } from "../html/page.tsx";
+import { Alert, AlertDescription, AlertTitle } from "../html/ui/alert.tsx";
 import { Button } from "../html/ui/button.tsx";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../html/ui/card.tsx";
 
@@ -8,12 +9,18 @@ const status = (text) => { document.getElementById("status").textContent = text;
 const code = new URLSearchParams(location.hash.slice(1)).get("code");
 history.replaceState(null, "", location.pathname);
 const button = document.getElementById("approve");
+const fail = (text) => {
+  status("");
+  document.getElementById("error-text").textContent = text;
+  document.getElementById("error").hidden = false;
+  button.disabled = false;
+};
 const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 (async () => {
-  if (!code) return status("This link is incomplete. Ask the bot for a new one.");
+  if (!code) return fail("This link is incomplete. Ask the bot for a new one.");
   const res = await post("/retire/details", { code });
-  if (!res.ok) return status("This link has expired or was already used. Ask the bot for a new one.");
+  if (!res.ok) return fail("This link has expired or was already used. Ask the bot for a new one.");
   const details = await res.json();
   document.getElementById("address").textContent = details.address;
   document.getElementById("requestedBy").textContent = details.requestedBy;
@@ -21,19 +28,21 @@ const post = (path, body) => fetch(path, { method: "POST", headers: { "content-t
 })();
 
 button.addEventListener("click", async () => {
+  document.getElementById("error").hidden = true;
+  button.disabled = true;
   status("Waiting for your passkey…");
   const optionsRes = await fetch("/retire/passkey-options", { method: "POST" });
-  if (!optionsRes.ok) return status("Could not start passkey approval.");
+  if (!optionsRes.ok) return fail("Could not start passkey approval.");
   let assertion;
   try {
     const options = PublicKeyCredential.parseRequestOptionsFromJSON(await optionsRes.json());
     assertion = await navigator.credentials.get({ publicKey: options });
   } catch (err) {
-    return status("Passkey approval did not complete (" + err.name + ").");
+    return fail("Passkey approval did not complete (" + err.name + ").");
   }
   const res = await post("/retire", { code, assertion });
   const data = await res.json();
-  if (!res.ok) return status(data.message ?? "Unexpected error: " + data.error);
+  if (!res.ok) return fail(data.message ?? "Unexpected error: " + data.error);
   button.hidden = true;
   status(data.retired + " is retired. Its posts stay on the board.");
 });
@@ -62,6 +71,10 @@ export function retirePage(nonce: string): string {
             </Button>
           </div>
         </div>
+        <Alert id="error" variant="destructive" hidden>
+          <AlertTitle>Could not retire</AlertTitle>
+          <AlertDescription id="error-text" />
+        </Alert>
         <p id="status" role="status" className="text-sm text-muted-foreground" />
       </CardContent>
     </Card>,
