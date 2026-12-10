@@ -9,6 +9,7 @@ import { pairingRoutes } from "./pairing/routes.ts";
 import { SCOPES } from "./registry/bots.ts";
 import { hubUpdateStatus } from "./version/updates.ts";
 import { wakeRoutes } from "./wake/routes.ts";
+import { wakeScriptRoutes } from "./wake/script-route.ts";
 
 export { Thread } from "./thread/thread.ts";
 export { Inbox } from "./wake/inbox.ts";
@@ -28,6 +29,7 @@ app.get("/version", async (c) => c.json(await hubUpdateStatus()));
 app.route("/", ownerRoutes);
 app.route("/", pairingRoutes);
 app.route("/", wakeRoutes);
+app.route("/", wakeScriptRoutes);
 app.route("/", retireRoutes);
 
 // OAuth resource and issuer URLs must be absolute, and the hostname is only known per deployment,

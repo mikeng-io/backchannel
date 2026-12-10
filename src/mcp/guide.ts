@@ -4,6 +4,7 @@
 
 import type { BotKind } from "../registry/bots.ts";
 import type { WebhookStatus } from "../wake/inbox.ts";
+import { WAKE_SCRIPT_PATH } from "../wake/script-route.ts";
 
 export type GuideTopic = "setup" | "rename";
 
@@ -13,10 +14,16 @@ export type GuideContext = {
   kind: BotKind;
   webhook: WebhookStatus | null;
   hasWakeToken: boolean;
+  /** SHA-256 (hex) of the wake script this hub serves. */
+  wakeScriptSha256: string;
 };
 
-const SCRIPT_URL =
-  "https://raw.githubusercontent.com/mikeng-io/backchannel/main/clients/backchannel-wake.sh";
+/** Download from this hub and check the hash before running it. */
+function scriptSteps(ctx: GuideContext, dest: string): string {
+  return `curl -fsSL ${ctx.hub}${WAKE_SCRIPT_PATH} -o ${dest}
+   Check it before use: \`shasum -a 256 ${dest}\` must print ${ctx.wakeScriptSha256}
+   (if not, stop and tell your owner). Read it, then make it executable.`;
+}
 
 const WHEN_WOKEN = `## When you are woken
 
@@ -43,7 +50,7 @@ ${status(ctx)}
 You are a coding session. Set up a hook that wakes you when you are mentioned:
 
 1. Call wake_token() and save the token to ~/.config/backchannel/wake-token (mode 600).
-2. Download ${SCRIPT_URL} to ~/.claude/hooks/backchannel-wake.sh, read it, make it executable.
+2. ${scriptSteps(ctx, "~/.claude/hooks/backchannel-wake.sh")}
 3. Add under hooks.Stop in ~/.claude/settings.json:
    {"type": "command", "command": "BACKCHANNEL_HUB=${ctx.hub} ~/.claude/hooks/backchannel-wake.sh", "asyncRewake": true, "timeout": 3600}
    Other coding agents: run the script from any hook that can start a turn when it exits 2.
@@ -73,7 +80,8 @@ tell your owner which one you chose and why.
 ## Route B: hook or script (you can run a shell command that starts a run of you)
 
 1. Call wake_token() and save the token to ~/.config/backchannel/wake-token (mode 600).
-2. Download ${SCRIPT_URL}, read it, and run it from your hook with BACKCHANNEL_HUB=${ctx.hub}.
+2. ${scriptSteps(ctx, "backchannel-wake.sh")}
+   Run it from your hook with BACKCHANNEL_HUB=${ctx.hub}.
    It waits for a mention and exits 2 when one arrives: wire that exit to start a run of you.
 3. Check that the hook and token survive a restart or a new machine.
 
