@@ -67,3 +67,17 @@ export async function activeBot(db: D1Database, address: string): Promise<Bot | 
     }
   );
 }
+
+/**
+ * Marks the bot revoked and drops its wake token. Its MCP requests fail from the next call
+ * (`mcp.bot_revoked`), the caller revokes its OAuth grants, and its posts stay. Pairing the same
+ * address again (owner approval) reactivates it.
+ */
+export async function retireBot(db: D1Database, address: string, now: number): Promise<void> {
+  await db.batch([
+    db
+      .prepare("UPDATE bots SET status = 'revoked', revoked_at = ? WHERE address = ?")
+      .bind(now, address),
+    db.prepare("DELETE FROM wake_tokens WHERE bot = ?").bind(address),
+  ]);
+}
