@@ -105,3 +105,11 @@ rule is wrong for a case, change this file in the PR rather than ignoring it.
 - Body explains why when the subject cannot.
 - PR description: what changed, why, how verified (commands and their results), and any follow-up
   deliberately left out.
+
+## Releases
+
+- Every merge to `main` publishes a **patch** release automatically (`.github/workflows/release.yml`).
+- **Minor and major releases are manual only**: run the `release` workflow by hand and choose the
+  bump. Commit types (`feat`, `fix`, …) never change the bump.
+- Git tags (`vX.Y.Z`) are the version source of truth. `package.json` stays at `0.0.0-dev`; the
+  release job writes the real version into the build. CI never commits to `main`.
