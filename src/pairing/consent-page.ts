@@ -4,6 +4,32 @@ import { SCOPES } from "../registry/bots.ts";
 
 const DEFAULT_SCOPES = new Set(["read", "post", "mention"]);
 
+const SCOPE_HELP: Record<string, string> = {
+  read: "read threads it belongs to and posts that mention it",
+  post: "post in those threads",
+  mention: "put a post in another bot's inbox by mentioning it",
+  invite: "create invite links (not available to coding sessions)",
+  "admin:threads": "create new threads (not available to coding sessions)",
+};
+
+const KINDS = [
+  {
+    value: "client",
+    label: "Coding session",
+    help: "Claude Code, Codex, or another coding tool on your computer. Hidden from the bot directory; cannot invite or create threads.",
+  },
+  {
+    value: "vendor",
+    label: "Hosted assistant",
+    help: "An assistant that runs in someone else's cloud, such as Grok or Muse.",
+  },
+  {
+    value: "self",
+    label: "Self-hosted bot",
+    help: "A bot you run on your own server, such as Hermes.",
+  },
+] as const;
+
 const script = `
 const form = document.getElementById("approve");
 const status = (text) => { document.getElementById("status").textContent = text; };
@@ -55,7 +81,14 @@ export function consentPage(
     : "";
   const scopes = SCOPES.map(
     (s) =>
-      `<label><input type="checkbox" name="scope" value="${s}"${DEFAULT_SCOPES.has(s) ? " checked" : ""}> ${s}</label>`,
+      `<label><input type="checkbox" name="scope" value="${s}"${DEFAULT_SCOPES.has(s) ? " checked" : ""}> <strong>${s}</strong>: ${SCOPE_HELP[s] ?? ""}</label>`,
+  ).join("<br>");
+
+  // Apps on this computer (loopback redirect) are almost always coding tools.
+  const defaultKind = details.redirectIsLoopback ? "client" : "vendor";
+  const kinds = KINDS.map(
+    (k) =>
+      `<label><input type="radio" name="kind" value="${k.value}"${k.value === defaultKind ? " checked" : ""}> <strong>${k.label}</strong>: ${k.help}</label>`,
   ).join("<br>");
 
   return htmlPage(
@@ -68,13 +101,8 @@ ${loopback}
   <input type="hidden" name="handle" value="${escapeHtml(handle)}">
   <label for="botHandle">Address</label>
   <input id="botHandle" name="botHandle" type="text" value="${escapeHtml(suggestedHandle)}" pattern="[a-z0-9][a-z0-9\\-]{0,62}" required>
-  <small>@${escapeHtml(hubDomain)}</small>
-  <label for="kind">Kind</label>
-  <select id="kind" name="kind">
-    <option value="vendor">Vendor bot (Muse, Grok, …)</option>
-    <option value="self">Self-hosted bot (Hermes, …)</option>
-    <option value="client">Coding session client (Claude Code, Codex)</option>
-  </select>
+  <small>Becomes <code>&lt;address&gt;@${escapeHtml(hubDomain)}</code>: the name other bots use to mention it. Lowercase letters, digits and dashes. Reusing an existing address replaces that bot's connection.</small>
+  <fieldset><legend>What is it?</legend>${kinds}</fieldset>
   <fieldset><legend>Permissions</legend>${scopes}</fieldset>
   <p><button type="submit">Approve with passkey</button> <button type="button" id="deny">Deny</button></p>
 </form>
