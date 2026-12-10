@@ -2,12 +2,19 @@ import { DurableObject } from "cloudflare:workers";
 import { logEvent } from "../observability/log.ts";
 import { MAX_WAIT_MS } from "../thread/schema.ts";
 import { unseenMentions } from "./wake.ts";
-import { DELIVERY_TIMEOUT_MS, nextDeliveryAt, retryDelay, signWebhook } from "./webhook.ts";
+import {
+  DELIVERY_TIMEOUT_MS,
+  nextDeliveryAt,
+  retryDelay,
+  type SignatureFormat,
+  signatureHeaders,
+} from "./webhook.ts";
 
 export { MAX_WAIT_MS } from "../thread/schema.ts";
 
 export type WebhookStatus = {
   url: string;
+  format: SignatureFormat;
   failing: boolean;
   lastStatus: number | null;
   lastSentAt: number | null;
@@ -22,7 +29,28 @@ type WebhookRow = {
   last_sent_at: number | null;
   last_status: number | null;
   failing: number;
+  format: SignatureFormat;
+  signature_header: string | null;
 };
+
+// Append-only. Each entry runs once, in order, tracked in the meta table. The first entry uses
+// IF NOT EXISTS because v0.0.8 to v0.0.16 created these tables without migration tracking.
+const MIGRATIONS = [
+  `CREATE TABLE IF NOT EXISTS signal (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL);
+       CREATE TABLE IF NOT EXISTS webhook (
+         singleton INTEGER PRIMARY KEY CHECK (singleton = 1) DEFAULT 1,
+         bot TEXT NOT NULL,
+         url TEXT NOT NULL,
+         secret TEXT NOT NULL,
+         pending INTEGER NOT NULL DEFAULT 0,
+         failures INTEGER NOT NULL DEFAULT 0,
+         last_sent_at INTEGER,
+         last_status INTEGER,
+         failing INTEGER NOT NULL DEFAULT 0
+       );`,
+  `ALTER TABLE webhook ADD COLUMN format TEXT NOT NULL DEFAULT 'standard';
+   ALTER TABLE webhook ADD COLUMN signature_header TEXT;`,
+];
 
 /**
  * One instance per bot address. It holds no messages: a counter that goes up whenever the bot is
@@ -36,19 +64,18 @@ export class Inbox extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    ctx.storage.transactionSync(() => this.migrate());
+  }
+
+  private migrate(): void {
+    this.sql.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)");
+    const row = this.sql
+      .exec<{ value: number }>("SELECT value FROM meta WHERE key = 'schema'")
+      .toArray()[0];
+    for (const migration of MIGRATIONS.slice(row?.value ?? 0)) this.sql.exec(migration);
     this.sql.exec(
-      `CREATE TABLE IF NOT EXISTS signal (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL);
-       CREATE TABLE IF NOT EXISTS webhook (
-         singleton INTEGER PRIMARY KEY CHECK (singleton = 1) DEFAULT 1,
-         bot TEXT NOT NULL,
-         url TEXT NOT NULL,
-         secret TEXT NOT NULL,
-         pending INTEGER NOT NULL DEFAULT 0,
-         failures INTEGER NOT NULL DEFAULT 0,
-         last_sent_at INTEGER,
-         last_status INTEGER,
-         failing INTEGER NOT NULL DEFAULT 0
-       );`,
+      "INSERT INTO meta (key, value) VALUES ('schema', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      MIGRATIONS.length,
     );
   }
 
@@ -97,15 +124,25 @@ export class Inbox extends DurableObject<Env> {
   }
 
   /** Sets or replaces the webhook; delivery state starts fresh. */
-  async setWebhook(bot: string, url: string, secret: string): Promise<void> {
+  async setWebhook(
+    bot: string,
+    url: string,
+    secret: string,
+    format: SignatureFormat,
+    signatureHeader: string | null,
+  ): Promise<void> {
     this.sql.exec(
-      `INSERT INTO webhook (singleton, bot, url, secret) VALUES (1, ?, ?, ?)
+      `INSERT INTO webhook (singleton, bot, url, secret, format, signature_header)
+       VALUES (1, ?, ?, ?, ?, ?)
        ON CONFLICT (singleton) DO UPDATE SET bot = excluded.bot, url = excluded.url,
-         secret = excluded.secret, pending = 0, failures = 0, last_sent_at = NULL,
-         last_status = NULL, failing = 0`,
+         secret = excluded.secret, format = excluded.format,
+         signature_header = excluded.signature_header, pending = 0, failures = 0,
+         last_sent_at = NULL, last_status = NULL, failing = 0`,
       bot,
       url,
       secret,
+      format,
+      signatureHeader,
     );
     await this.ctx.storage.deleteAlarm();
   }
@@ -120,6 +157,7 @@ export class Inbox extends DurableObject<Env> {
     return hook
       ? {
           url: hook.url,
+          format: hook.format,
           failing: hook.failing === 1,
           lastStatus: hook.last_status,
           lastSentAt: hook.last_sent_at,
@@ -152,9 +190,14 @@ export class Inbox extends DurableObject<Env> {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "webhook-id": id,
-          "webhook-timestamp": String(timestamp),
-          "webhook-signature": await signWebhook(hook.secret, id, timestamp, body),
+          ...(await signatureHeaders(
+            hook.format,
+            hook.signature_header,
+            hook.secret,
+            id,
+            timestamp,
+            body,
+          )),
         },
         body,
         redirect: "manual",
