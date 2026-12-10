@@ -123,6 +123,15 @@ export function workerMetadata(
   };
 }
 
+export function healthShowsVersion(health: unknown, version: string): boolean {
+  return (
+    typeof health === "object" &&
+    health !== null &&
+    (health as { status?: unknown }).status === "ok" &&
+    (health as { version?: unknown }).version === version
+  );
+}
+
 export const workersDevUrl = (script: string, subdomain: string) =>
   `https://${script}.${subdomain}.workers.dev`;
 
