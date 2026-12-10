@@ -20,6 +20,7 @@ const release: Release = {
     mainModule: "index.js",
     compatibilityDate: "2026-12-01",
     compatibilityFlags: ["nodejs_compat"],
+    observability: { enabled: true, traces: { enabled: true } },
     durableObjects: [{ binding: "THREAD", className: "Thread" }],
     doMigrations: [
       { tag: "v1", new_sqlite_classes: ["Thread"] },
@@ -96,6 +97,7 @@ describe("deploy plan", () => {
     );
 
     expect(meta.main_module).toBe("index.js");
+    expect(meta.observability).toEqual({ enabled: true, traces: { enabled: true } });
     expect(meta.bindings).toEqual([
       { type: "d1", name: "DB", id: "db1" },
       { type: "kv_namespace", name: "OAUTH_KV", namespace_id: "kv1" },

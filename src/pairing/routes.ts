@@ -7,6 +7,7 @@ import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { Hono } from "hono";
 import { z } from "zod";
 import { escapeHtml, htmlHeaders, htmlPage } from "../html/page.ts";
+import { logEvent } from "../observability/log.ts";
 import { relyingParty } from "../owner/claim.ts";
 import { issueApprovalOptions, verifyOwnerApproval } from "../owner/passkey.ts";
 import {
@@ -59,6 +60,11 @@ async function isClaimed(db: D1Database): Promise<boolean> {
 export const pairingRoutes = new Hono<Env>();
 
 pairingRoutes.onError((err) => {
+  if (err instanceof AuthorizationError || err instanceof CimdFetchError) {
+    logEvent("warn", "authorize.error", {
+      code: err instanceof AuthorizationError ? err.code : "cimd_fetch_failed",
+    });
+  }
   if (err instanceof AuthorizationError && err.redirectTo) {
     return Response.redirect(err.redirectTo, 302);
   }
@@ -84,7 +90,10 @@ pairingRoutes.get("/authorize", async (c) => {
 });
 
 pairingRoutes.post("/authorize/passkey-options", async (c) => {
-  if (!(await isClaimed(c.env.DB))) return c.json({ error: "not_claimed" }, 409);
+  if (!(await isClaimed(c.env.DB))) {
+    logEvent("warn", "authorize.rejected", { code: "not_claimed" });
+    return c.json({ error: "not_claimed" }, 409);
+  }
   return c.json(await issueApprovalOptions(c.env.DB, relyingParty(c.req.url), Date.now()));
 });
 
@@ -93,7 +102,7 @@ pairingRoutes.post("/authorize", async (c) => {
   if (!body.success) {
     // Field paths only, never values: they can include the passkey assertion.
     const fields = [...new Set(body.error.issues.map((i) => i.path.join(".") || "(body)"))];
-    console.warn(JSON.stringify({ evt: "authorize.invalid_request", fields }));
+    logEvent("warn", "authorize.invalid_request", { fields });
     return c.json(
       {
         error: "invalid_request",
@@ -106,6 +115,7 @@ pairingRoutes.post("/authorize", async (c) => {
 
   if (body.data.decision === "deny") {
     const denied = await oauth.denyConsent(c.req.raw, body.data.handle);
+    logEvent("info", "bot.pairing_denied", { client: denied.request.clientId });
     return Response.json({ redirectTo: denied.redirectTo }, { headers: denied.headers });
   }
 
@@ -115,6 +125,7 @@ pairingRoutes.post("/authorize", async (c) => {
   // signature, rejecting anything malformed.
   const response = body.data.assertion as unknown as AuthenticationResponseJSON;
   if (!(await verifyOwnerApproval(c.env.DB, rp, response, Date.now()))) {
+    logEvent("warn", "authorize.rejected", { code: "invalid_approval" });
     return c.json(
       { error: "invalid_approval", message: "The passkey could not be verified. Try again." },
       401,
@@ -145,6 +156,6 @@ pairingRoutes.post("/authorize", async (c) => {
     props: { bot: address },
     revokeExistingGrants: true,
   });
-  console.info(JSON.stringify({ evt: "bot.paired", kind, scopes: granted.length }));
+  logEvent("info", "bot.paired", { bot: address, kind, scopes: granted });
   return Response.json({ redirectTo }, { headers: approved.headers });
 });

@@ -2,6 +2,7 @@ import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { htmlHeaders } from "../html/page.ts";
+import { logEvent } from "../observability/log.ts";
 import { completeClaim, issueRegistrationOptions, relyingParty, setupGate } from "./claim.ts";
 import { checkSetupCode } from "./setup-code.ts";
 import { claimedPage, setupPage } from "./setup-page.ts";
@@ -26,8 +27,11 @@ const registrationResponse = z.looseObject({
 
 const verifyBody = setupCodeBody.extend({ response: registrationResponse });
 
-const fail = (c: Context<Env>, status: 400 | 401 | 409 | 503, error: string) =>
-  c.json({ error }, status);
+// Every rejection is logged with its code, so repeated wrong setup codes are visible in Workers Logs.
+const fail = (c: Context<Env>, status: 400 | 401 | 409 | 503, error: string) => {
+  logEvent(status >= 500 ? "error" : "warn", "setup.rejected", { code: error, path: c.req.path });
+  return c.json({ error }, status);
+};
 
 const codeStatus = { invalid_setup_code: 401, setup_not_configured: 503 } as const;
 
@@ -76,6 +80,6 @@ ownerRoutes.post("/setup/verify", async (c) => {
   );
   if (!result.ok) return fail(c, result.code === "already_claimed" ? 409 : 400, result.code);
 
-  console.info(JSON.stringify({ evt: "owner.claimed", reset: gate.reset }));
+  logEvent("info", "owner.claimed", { reset: gate.reset });
   return c.json({ claimed: true }, 201);
 });

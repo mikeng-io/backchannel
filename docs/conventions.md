@@ -74,9 +74,10 @@ rule is wrong for a case, change this file in the PR rather than ignoring it.
 
 ## Logging
 
-- Structured, one line per event: `console.info(JSON.stringify({ evt: "post.created", thread, seq }))`.
+- Structured, one line per event, through `logEvent(level, evt, fields)` in
+  `src/observability/log.ts`: the only place that calls `console`. New events go in design §18.
 - Log IDs, codes, counts, durations. Never secrets or content (see AGENTS.md hard rule 1).
-- `console.log` is disallowed by lint; use `info`, `warn`, or `error` deliberately.
+- Every rejection path logs its error code at `warn`, so failures are diagnosable from logs alone.
 
 ## Dependencies
 
