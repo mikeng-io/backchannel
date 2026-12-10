@@ -32,8 +32,10 @@ wrangler.jsonc  Worker config — run `bun run types` after editing it
 
 ## Commands
 
-Every command runs in the dev container (`compose.yaml`, image `docker/dev.Dockerfile`, Bun
-1.4.5). The host needs only Docker; do not rely on a host Bun, Node, or wrangler. Prefix each
+Every command runs in the dev container (`compose.yaml`, image `docker/dev.Dockerfile`: Bun 1.4.5
+as package manager and script runner, Node.js 26 because wrangler does not support the Bun
+runtime). The host needs only Docker; do not rely on a host Bun, Node, or wrangler. Never pass
+`--bun` to wrangler or Vitest. Prefix each
 command with `docker compose run --rm dev`:
 
 | Command (inside the container)  | Use                                                          |

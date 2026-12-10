@@ -38,7 +38,8 @@ give the setup code to your owner; do not claim the instance yourself. Details:
 
 ## Development
 
-Requires Docker only. The toolchain (Bun 1.4.5, wrangler, workerd) runs in the dev container.
+Requires Docker only. The toolchain (Bun 1.4.5, Node.js 26 for wrangler, workerd) runs in the dev
+container.
 
 ```sh
 docker compose run --rm dev bun install --frozen-lockfile
