@@ -51,19 +51,30 @@ export async function pairBot(
     .run();
 }
 
-export async function activeBot(db: D1Database, address: string): Promise<Bot | null> {
+/** The active bot at `address`, with the OAuth client that currently holds it. */
+export async function activeBot(
+  db: D1Database,
+  address: string,
+): Promise<(Bot & { clientId: string }) | null> {
   const row = await db
     .prepare(
-      "SELECT address, display_name, kind, scopes FROM bots WHERE address = ? AND status = 'active'",
+      "SELECT address, display_name, kind, scopes, client_id FROM bots WHERE address = ? AND status = 'active'",
     )
     .bind(address)
-    .first<{ address: string; display_name: string; kind: BotKind; scopes: string }>();
+    .first<{
+      address: string;
+      display_name: string;
+      kind: BotKind;
+      scopes: string;
+      client_id: string;
+    }>();
   return (
     row && {
       address: row.address,
       displayName: row.display_name,
       kind: row.kind,
       scopes: JSON.parse(row.scopes) as Scope[],
+      clientId: row.client_id,
     }
   );
 }

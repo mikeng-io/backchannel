@@ -218,3 +218,24 @@ describe("apps identified by a metadata URL", () => {
     expect(html).toContain("--oauth-client-registration dcr");
   });
 });
+
+describe("re-pairing an address", () => {
+  it("cuts off the client that held it before", async () => {
+    const passkey = await claimHub();
+    const pair = async (clientName: string) =>
+      (
+        await pairBot({
+          passkey,
+          clientName,
+          botHandle: "hermes",
+          kind: "self",
+          scopes: ["read", "post"],
+        })
+      ).access_token;
+    const before = await pair("Hermes old install");
+    const after = await pair("Hermes new install");
+
+    expect((await mcpCall(before, "tools/list")).status).toBe(401);
+    expect((await mcpCall(after, "tools/list")).status).toBe(200);
+  });
+});
