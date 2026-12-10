@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   claimLink,
   doMigrationsPayload,
+  healthShowsVersion,
   migrationQuery,
   parseRelease,
   pendingD1Migrations,
@@ -137,5 +138,13 @@ describe("deploy plan", () => {
     const link = claimLink(url, "abc_DEF-123");
     expect(link).toBe("https://backchannel.alice.workers.dev/setup#claim=abc_DEF-123");
     expect(new URL(link).search).toBe("");
+  });
+
+  it("treats a deploy as live only when /health reports the new version", () => {
+    expect(healthShowsVersion({ status: "ok", version: "0.0.2", claimed: true }, "0.0.2")).toBe(
+      true,
+    );
+    expect(healthShowsVersion({ status: "ok", version: "0.0.1" }, "0.0.2")).toBe(false);
+    expect(healthShowsVersion(null, "0.0.2")).toBe(false);
   });
 });

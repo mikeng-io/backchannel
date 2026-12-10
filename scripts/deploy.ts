@@ -15,6 +15,7 @@ import {
   claimLink,
   D1_MIGRATIONS_TABLE,
   doMigrationsPayload,
+  healthShowsVersion,
   migrationQuery,
   parseRelease,
   pendingD1Migrations,
@@ -144,13 +145,21 @@ async function deployedScript(cf: Cf, script: string) {
   }
 }
 
-async function checkHealth(url: string): Promise<unknown> {
-  for (let attempt = 1; attempt <= 15; attempt++) {
-    const res = await fetch(`${url}/health`).catch(() => undefined);
-    if (res?.ok) return res.json();
+// Edge locations can serve the previous version for a few seconds after an upload, so success
+// means /health reports the version just deployed, not merely a 200.
+async function checkHealth(url: string, version: string): Promise<unknown> {
+  let last: unknown;
+  for (let attempt = 1; attempt <= 20; attempt++) {
+    const res = await fetch(`${url}/health`, { cache: "no-store" }).catch(() => undefined);
+    if (res?.ok) {
+      last = await res.json();
+      if (healthShowsVersion(last, version)) return last;
+    }
     await new Promise((r) => setTimeout(r, 3000));
   }
-  throw new Error(`${url}/health did not return 200 within 45 s`);
+  throw new Error(
+    `${url}/health did not report version ${version} within 60 s (last: ${JSON.stringify(last)})`,
+  );
 }
 
 const step = (label: string) => console.info(`\n» ${label}`);
@@ -217,7 +226,7 @@ async function main(): Promise<void> {
 
   const url = workersDevUrl(script, subdomain);
   step("Verifying deployment");
-  console.info(`  ${JSON.stringify(await checkHealth(url))}`);
+  console.info(`  ${JSON.stringify(await checkHealth(url, release.version))}`);
 
   console.info(`\nBackchannel is live: ${url}`);
   const code = newSecrets.SETUP_CODE;
