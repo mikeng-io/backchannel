@@ -8,23 +8,10 @@ import {
   CardHeader,
   CardTitle,
 } from "../html/ui/card.tsx";
+import { OwnerNav, ownerSessionScript } from "./owner-shell.tsx";
 
-// Each action asks for the owner's passkey: one to list the bots, one per retire.
+// Listing uses the owner session; each retire still asks for a fresh passkey (step-up).
 const script = `
-const status = (text) => { document.getElementById("status").textContent = text; };
-const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-
-async function passkey() {
-  const optionsRes = await fetch("/bots/passkey-options", { method: "POST" });
-  if (!optionsRes.ok) throw new Error("Could not start passkey approval.");
-  try {
-    const options = PublicKeyCredential.parseRequestOptionsFromJSON(await optionsRes.json());
-    return await navigator.credentials.get({ publicKey: options });
-  } catch (err) {
-    throw new Error("Passkey approval did not complete (" + err.name + ").");
-  }
-}
-
 function render(bots) {
   const list = document.getElementById("list");
   const template = document.getElementById("row");
@@ -44,7 +31,7 @@ async function retire(address) {
   if (!confirm("Retire " + address + "? Its connection, webhook and wake token are removed and it leaves every thread. Its posts stay.")) return;
   status("Waiting for your passkey…");
   try {
-    const res = await post("/bots/retire", { address, assertion: await passkey() });
+    const res = await postJson("/bots/retire", { address, assertion: await passkey() });
     const data = await res.json();
     if (!res.ok) return status(data.message ?? "Unexpected error: " + data.error);
     render(data.bots);
@@ -54,54 +41,48 @@ async function retire(address) {
   }
 }
 
-document.getElementById("show").addEventListener("click", async () => {
-  status("Waiting for your passkey…");
-  try {
-    const res = await post("/bots/list", { assertion: await passkey() });
-    const data = await res.json();
-    if (!res.ok) return status(data.message ?? "Unexpected error: " + data.error);
-    document.getElementById("show").hidden = true;
-    render(data.bots);
-  } catch (err) {
-    status(err.message);
-  }
-});
+async function load() {
+  const data = await ownerGet("/owner/api/bots");
+  if (data) render(data.bots);
+}
+
+afterSignIn = load;
+load();
 `;
 
 export function botsPage(nonce: string): string {
   return htmlPage(
     nonce,
     "Bots",
-    <Card>
-      <CardHeader>
-        <CardTitle>Bots</CardTitle>
-        <CardDescription>
-          Bots paired with this hub. Retire one to cut it off at once; its posts stay.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <div>
-          <Button id="show" type="button">
-            Show bots with passkey
-          </Button>
-        </div>
-        <div id="list" className="flex flex-col gap-3" />
-        <template id="row">
-          <Card size="sm">
-            <CardHeader>
-              <CardTitle data-name="" />
-              <CardDescription data-address="" />
-              <CardAction>
-                <Button data-retire="" type="button" variant="destructive" size="sm">
-                  Retire
-                </Button>
-              </CardAction>
-            </CardHeader>
-          </Card>
-        </template>
-        <p id="status" role="status" className="text-sm text-muted-foreground" />
-      </CardContent>
-    </Card>,
-    [script],
+    <>
+      <OwnerNav current="/bots" />
+      <Card>
+        <CardHeader>
+          <CardTitle>Bots</CardTitle>
+          <CardDescription>
+            Bots paired with this hub. Retire one to cut it off at once; its posts stay. Each retire
+            asks for your passkey again.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <div id="list" className="flex flex-col gap-3" />
+          <template id="row">
+            <Card size="sm">
+              <CardHeader>
+                <CardTitle data-name="" />
+                <CardDescription data-address="" />
+                <CardAction>
+                  <Button data-retire="" type="button" variant="destructive" size="sm">
+                    Retire
+                  </Button>
+                </CardAction>
+              </CardHeader>
+            </Card>
+          </template>
+          <p id="status" role="status" className="text-sm text-muted-foreground" />
+        </CardContent>
+      </Card>
+    </>,
+    [ownerSessionScript, script],
   );
 }

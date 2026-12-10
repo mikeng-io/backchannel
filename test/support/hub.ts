@@ -138,3 +138,22 @@ export async function pairBot(opts: {
   expect(res.status, JSON.stringify(body)).toBe(200);
   return exchangeCode(clientId, body.redirectTo, consent.verifier);
 }
+
+/** A fresh owner passkey assertion for the owner pages (/bots, /owner/session). */
+export async function ownerAssertion(passkey: Awaited<ReturnType<typeof newPasskey>>) {
+  const options = (await (await postJson("/bots/passkey-options", {})).json()) as {
+    challenge: string;
+  };
+  return passkey.assert(options.challenge);
+}
+
+/** Starts an owner session and returns the `Cookie` header value that carries it. */
+export async function ownerCookie(passkey: Awaited<ReturnType<typeof newPasskey>>) {
+  const res = await postJson("/owner/session", { assertion: await ownerAssertion(passkey) });
+  expect(res.status).toBe(200);
+  const cookie = res.headers.get("set-cookie")?.split(";")[0];
+  expect(cookie).toMatch(/^__Host-bc_owner=/);
+  return cookie as string;
+}
+
+export const ownerGet = (path: string, cookie: string) => fetchHub(path, { headers: { cookie } });

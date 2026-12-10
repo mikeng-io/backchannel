@@ -2,7 +2,7 @@
 // Fields are IDs, codes, counts, and durations only: never tokens, codes, assertions, or post bodies.
 
 type Level = "info" | "warn" | "error";
-type Field = string | number | boolean | null | readonly string[];
+export type Field = string | number | boolean | null | readonly string[];
 
 export function logEvent(level: Level, evt: string, fields: Record<string, Field> = {}): void {
   // biome-ignore lint/suspicious/noConsole: this is the one sanctioned sink for structured logs.

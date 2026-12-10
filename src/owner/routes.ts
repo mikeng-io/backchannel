@@ -2,6 +2,7 @@ import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { htmlHeaders } from "../html/page.tsx";
+import { audit } from "../observability/audit.ts";
 import { logEvent } from "../observability/log.ts";
 import { completeClaim, issueRegistrationOptions, relyingParty, setupGate } from "./claim.ts";
 import { checkSetupCode } from "./setup-code.ts";
@@ -81,5 +82,6 @@ ownerRoutes.post("/setup/verify", async (c) => {
   if (!result.ok) return fail(c, result.code === "already_claimed" ? 409 : 400, result.code);
 
   logEvent("info", "owner.claimed", { reset: gate.reset });
+  await audit(c.env.DB, "owner.claimed", { reset: gate.reset });
   return c.json({ claimed: true }, 201);
 });

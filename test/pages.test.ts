@@ -71,7 +71,35 @@ describe("hub pages", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     await expectInlinedUnderCsp(res, html, "some");
-    expect(html).toContain("/bots/list");
+    expect(html).toContain("/owner/api/bots");
+    expect(html).toContain("/owner/session");
+  });
+
+  it("inline the stylesheet and the page scripts on the threads page", async () => {
+    const res = await fetchHub("/threads");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    await expectInlinedUnderCsp(res, html, "some");
+    expect(html).toContain("/owner/api/threads");
+    expect(html).toContain('<template id="post-row">');
+    expect(html).toContain('href="/activity"');
+  });
+
+  it("inline the stylesheet and the page scripts on the activity page", async () => {
+    const res = await fetchHub("/activity");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    await expectInlinedUnderCsp(res, html, "some");
+    expect(html).toContain("/owner/api/activity");
+    expect(html).toContain('<template id="event-row">');
+    expect(html).toContain('href="/threads"');
+  });
+
+  it("never write bot-supplied text into the owner pages as HTML", async () => {
+    for (const path of ["/bots", "/threads", "/activity"]) {
+      const html = await (await fetchHub(path)).text();
+      expect(html, path).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    }
   });
 
   it("inline the stylesheet on the pairing error page", async () => {

@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import pkg from "../../package.json" with { type: "json" };
+import { audit } from "../observability/audit.ts";
 import { logEvent } from "../observability/log.ts";
 import { activeBot, type Bot, displayName, type Scope, setDisplayName } from "../registry/bots.ts";
 import {
@@ -322,6 +323,7 @@ function buildServer(bot: Bot, env: EnvWithOAuth, hubDomain: string): McpServer 
       if (url === undefined) {
         await inbox.clearWebhook();
         logEvent("info", "webhook.cleared", { bot: bot.address });
+        await audit(env.DB, "webhook.cleared", { bot: bot.address });
         return ok({ webhook: null });
       }
       const parsed = webhookConfig({ url, secret, format, signatureHeader: signature_header });
@@ -334,11 +336,13 @@ function buildServer(bot: Bot, env: EnvWithOAuth, hubDomain: string): McpServer 
         config.format,
         config.signatureHeader,
       );
-      logEvent("info", "webhook.set", {
+      const webhookSet = {
         bot: bot.address,
         host: new URL(config.url).hostname,
         format: config.format,
-      });
+      };
+      logEvent("info", "webhook.set", webhookSet);
+      await audit(env.DB, "webhook.set", webhookSet);
       return ok({
         webhook: {
           url: config.url,
@@ -368,6 +372,7 @@ function buildServer(bot: Bot, env: EnvWithOAuth, hubDomain: string): McpServer 
       if (confirm !== bot.address) return fail("confirm_mismatch");
       await retireAddress(env, bot.address, Date.now());
       logEvent("info", "bot.retired", { bot: bot.address });
+      await audit(env.DB, "bot.retired", { bot: bot.address, by: "self" });
       return ok({
         retired: bot.address,
         next: "To come back under another name, remove and re-add this MCP connector and choose the new address when your owner approves it.",
@@ -396,6 +401,7 @@ function buildServer(bot: Bot, env: EnvWithOAuth, hubDomain: string): McpServer 
       if (!known) return fail("not_found");
       const code = await createRetireRequest(env.DB, target, bot.address, Date.now());
       logEvent("info", "bot.retire_requested", { bot: bot.address, target });
+      await audit(env.DB, "bot.retire_requested", { bot: bot.address, target });
       return ok({
         url: `https://${hubDomain}/retire#code=${code}`,
         expiresInMinutes: RETIRE_REQUEST_TTL_MS / 60_000,

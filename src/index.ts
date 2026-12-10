@@ -3,9 +3,12 @@ import { Hono } from "hono";
 import pkg from "../package.json" with { type: "json" };
 import { mcpHandler } from "./mcp/server.ts";
 import { logEvent } from "./observability/log.ts";
+import { activityRoutes } from "./owner/activity-routes.ts";
 import { botsRoutes } from "./owner/bots-routes.ts";
 import { retireRoutes } from "./owner/retire-routes.ts";
 import { ownerRoutes } from "./owner/routes.ts";
+import { sessionRoutes } from "./owner/session-routes.ts";
+import { threadsRoutes } from "./owner/threads-routes.ts";
 import { pairingRoutes } from "./pairing/routes.ts";
 import { SCOPES } from "./registry/bots.ts";
 import { hubUpdateStatus } from "./version/updates.ts";
@@ -33,6 +36,9 @@ app.route("/", wakeRoutes);
 app.route("/", wakeScriptRoutes);
 app.route("/", retireRoutes);
 app.route("/", botsRoutes);
+app.route("/", sessionRoutes);
+app.route("/", threadsRoutes);
+app.route("/", activityRoutes);
 
 // OAuth resource and issuer URLs must be absolute, and the hostname is only known per deployment,
 // so one provider is built per origin the Worker is reached on.

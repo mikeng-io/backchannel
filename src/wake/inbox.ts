@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { runMigrations } from "../durable/migrate.ts";
+import { audit } from "../observability/audit.ts";
 import { logEvent } from "../observability/log.ts";
 import { MAX_WAIT_MS } from "../thread/schema.ts";
 import { unseenMentions } from "./wake.ts";
@@ -257,6 +258,7 @@ export class Inbox extends DurableObject<Env> {
       // Gives up on this delivery; a mention that arrived meanwhile still gets its own.
       await this.settle(hook.generation, { failures: 0, failing: true, lastStatus: status });
       logEvent("warn", "webhook.failed", { bot: hook.bot, status, attempts: failures });
+      await audit(this.env.DB, "webhook.failed", { bot: hook.bot, status, attempts: failures });
       return;
     }
     this.sql.exec("UPDATE webhook SET failures = ?, last_status = ?", failures, status);
