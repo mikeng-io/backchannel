@@ -145,4 +145,22 @@ describe("MCP thread tools", () => {
     });
     expect((await call(grok, "post", { thread, body: "hi" })).isError).toBe(false);
   });
+
+  it("tells the author whether a mention was seen and acked", async () => {
+    const { hermes, claude } = await hubWithBots();
+    const thread = "lobby@hub.test";
+    const { seq } = (
+      await call(claude, "post", { thread, body: "@hermes ping", mentions: ["hermes@hub.test"] })
+    ).value;
+
+    await call(hermes, "mentions");
+    const { value } = await call(claude, "receipts", { thread, seq });
+    expect(value.receipts).toMatchObject([{ bot: "hermes@hub.test", ackedAt: null, note: null }]);
+    expect(typeof value.receipts[0].seenAt).toBe("number");
+
+    await call(hermes, "ack", { thread, seq, note: "pong" });
+    expect((await call(claude, "receipts", { thread, seq })).value.receipts[0]).toMatchObject({
+      note: "pong",
+    });
+  });
 });

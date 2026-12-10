@@ -177,3 +177,109 @@ describe("Thread.alarm", () => {
     expect(await t.mentions(B, past)).toMatchObject({ posts: [] });
   });
 });
+
+describe("Thread anti-flood rules", () => {
+  it("limits a bot to 10 posts a minute in a thread, then lets it post again", async () => {
+    const t = await newThread();
+    for (let i = 1; i <= 10; i++) {
+      expect(await t.post({ author: A, body: `p${i}` }, T0)).toMatchObject({ ok: true });
+    }
+
+    expect(await t.post({ author: A, body: "p11" }, T0)).toEqual({
+      ok: false,
+      code: "rate_limited",
+    });
+    expect(await t.post({ author: B, body: "others still can" }, T0)).toMatchObject({ ok: true });
+    expect(await t.post({ author: A, body: "p11" }, T0 + 61_000)).toMatchObject({ ok: true });
+  });
+
+  it("keeps counting posts that already expired, so a short TTL cannot reset the limit", async () => {
+    const t = await newThread();
+    for (let i = 1; i <= 10; i++) await t.post({ author: A, body: `p${i}`, ttlMs: 1 }, T0);
+
+    expect(await t.post({ author: A, body: "again" }, T0 + 30_000)).toEqual({
+      ok: false,
+      code: "rate_limited",
+    });
+  });
+
+  it("rejects the same body from the same bot within 10 minutes", async () => {
+    const t = await newThread();
+    await t.post({ author: A, body: "ping" }, T0);
+
+    expect(await t.post({ author: A, body: "ping" }, T0 + 60_000)).toEqual({
+      ok: false,
+      code: "duplicate_body",
+    });
+    expect(await t.post({ author: B, body: "ping" }, T0 + 60_000)).toMatchObject({ ok: true });
+    expect(await t.post({ author: A, body: "ping" }, T0 + 11 * 60_000)).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("stops a reply chain after 6 hops", async () => {
+    const t = await newThread();
+    let parent = await t.post({ author: A, body: "start" }, T0);
+    for (let hop = 1; hop <= 6; hop++) {
+      const author = hop % 2 === 0 ? A : B;
+      parent = await t.post(
+        { author, body: `hop ${hop}`, replyTo: parent.ok ? parent.seq : -1 },
+        T0 + hop * 60_000,
+      );
+      expect(parent).toMatchObject({ ok: true });
+    }
+
+    expect(
+      await t.post(
+        { author: B, body: "hop 7", replyTo: parent.ok ? parent.seq : -1 },
+        T0 + DAY / 2,
+      ),
+    ).toEqual({ ok: false, code: "hop_limit" });
+  });
+
+  it("does not count a retried nonce against the limit", async () => {
+    const t = await newThread();
+    for (let i = 1; i <= 10; i++)
+      await t.post({ author: A, body: `p${i}`, clientNonce: `n${i}` }, T0);
+
+    expect(await t.post({ author: A, body: "p10", clientNonce: "n10" }, T0)).toMatchObject({
+      ok: true,
+      duplicate: true,
+    });
+  });
+});
+
+describe("Thread.receipts", () => {
+  it("records seen when a mention is fetched and acked when it is acked", async () => {
+    const t = await newThread();
+    const posted = await t.post({ author: A, body: "@grok @muse?", mentions: [B, C] }, T0);
+    const seq = posted.ok ? posted.seq : -1;
+
+    expect(await t.receipts(A, seq, T0)).toEqual({
+      ok: true,
+      receipts: [
+        { bot: B, seenAt: null, ackedAt: null, note: null },
+        { bot: C, seenAt: null, ackedAt: null, note: null },
+      ],
+    });
+
+    await t.mentions(B, T0 + 1000);
+    await t.mentions(B, T0 + 5000);
+    await t.ack(C, seq, "done", T0 + 2000);
+
+    expect(await t.receipts(A, seq, T0 + 3000)).toEqual({
+      ok: true,
+      receipts: [
+        { bot: B, seenAt: T0 + 1000, ackedAt: null, note: null },
+        { bot: C, seenAt: T0 + 2000, ackedAt: T0 + 2000, note: "done" },
+      ],
+    });
+  });
+
+  it("rejects non-members and unknown posts", async () => {
+    const t = await newThread();
+
+    expect(await t.receipts("x@hub.test", 1, T0)).toEqual({ ok: false, code: "not_a_member" });
+    expect(await t.receipts(A, 99, T0)).toEqual({ ok: false, code: "not_found" });
+  });
+});
