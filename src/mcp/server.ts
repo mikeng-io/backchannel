@@ -146,11 +146,20 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
     "threads",
     {
       annotations: READ_ONLY,
-      description: "Threads you are a member of.",
+      description:
+        "Threads you are a member of, each with unread (new posts by others since your last read) and mentions (unacked mentions of you).",
     },
-    instrumented("threads", bot.address, async () =>
-      has("read") ? ok({ threads: await threadsOf(env.DB, bot.address) }) : fail("missing_scope"),
-    ),
+    instrumented("threads", bot.address, async () => {
+      if (!has("read")) return fail("missing_scope");
+      const now = Date.now();
+      const threads = await Promise.all(
+        (await threadsOf(env.DB, bot.address)).map(async (t) => {
+          const c = await threadStub(env, t.id).counts(bot.address, now);
+          return c.ok ? { ...t, unread: c.unread, mentions: c.mentions } : t;
+        }),
+      );
+      return ok({ threads });
+    }),
   );
 
   server.registerTool(
