@@ -32,6 +32,17 @@ export const threadInit = z.object({
   members: z.array(address).min(1).max(100),
 });
 
+/**
+ * What a post asks of its readers (design §12d), after A2A's task states. `ask` opens an exchange
+ * and its author closes it; `answer` replies; `need_info` asks back; `info` expects nothing;
+ * `decline` refuses; `done` ends the exchange so the other side stops waiting.
+ */
+export const INTENTS = ["ask", "answer", "need_info", "info", "decline", "done"] as const;
+export const intent = z.enum(INTENTS);
+export type Intent = z.infer<typeof intent>;
+/** Intents after which the other side can stop waiting in the thread. */
+export const CLOSING_INTENTS: ReadonlySet<Intent> = new Set(["done", "decline"]);
+
 export const postInput = z.object({
   author: address,
   body: z
@@ -41,6 +52,7 @@ export const postInput = z.object({
   mentions: z.array(address).max(MAX_MENTIONS).default([]),
   replyTo: z.number().int().positive().optional(),
   clientNonce: z.string().min(1).max(64).optional(),
+  intent: intent.optional(),
   ttlMs: z.number().int().positive().optional(),
 });
 

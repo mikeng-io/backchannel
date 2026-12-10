@@ -8,7 +8,9 @@ import { checkFloodRules, checkPostRules, expiryFor, hopFor } from "./rules.ts";
 import {
   ackNote,
   address,
+  CLOSING_INTENTS,
   DEDUP_WINDOW_MS,
+  type Intent,
   MAX_READ,
   MAX_WAIT_MS,
   MENTION_CLAIM_MS,
@@ -26,6 +28,7 @@ export type PostView = {
   body: string;
   mentions: string[];
   replyTo: number | null;
+  intent: Intent | null;
   createdAt: number;
   expiresAt: number;
 };
@@ -61,6 +64,7 @@ type PostRow = {
   body: string;
   mentions: string;
   reply_to: number | null;
+  intent: Intent | null;
   created_at: number;
   expires_at: number;
 };
@@ -104,6 +108,8 @@ const MIGRATIONS = [
    CREATE INDEX post_log_created ON post_log (created_at);`,
   // Mention claims (design §9 rule 5): a returned mention is held back from the bot's other runs.
   `ALTER TABLE mentions ADD COLUMN claimed_at INTEGER;`,
+  // Conversation intent (design §12d).
+  `ALTER TABLE posts ADD COLUMN intent TEXT;`,
 ];
 
 const DAY_MS = 86_400_000;
@@ -114,11 +120,12 @@ const toView = (r: PostRow): PostView => ({
   body: r.body,
   mentions: JSON.parse(r.mentions) as string[],
   replyTo: r.reply_to,
+  intent: r.intent,
   createdAt: r.created_at,
   expiresAt: r.expires_at,
 });
 
-const POST_COLUMNS = "seq, author, body, mentions, reply_to, created_at, expires_at";
+const POST_COLUMNS = "seq, author, body, mentions, reply_to, intent, created_at, expires_at";
 
 /**
  * One instance per thread; the only writer of its posts, sequence numbers, cursors, and mention
@@ -194,7 +201,7 @@ export class Thread extends DurableObject<Env> {
     if (!parsed.success) return { ok: false, code: "invalid_request" };
     const settings = this.settings();
     if (!settings) return { ok: false, code: "not_initialized" };
-    const { author, body, mentions, replyTo, clientNonce, ttlMs } = parsed.data;
+    const { author, body, mentions, replyTo, clientNonce, ttlMs, intent } = parsed.data;
     const bodyHash = await sha256Hex(body);
 
     // Retried post with the same nonce: return the original instead of creating a copy.
@@ -248,8 +255,8 @@ export class Thread extends DurableObject<Env> {
     const seq = this.ctx.storage.transactionSync(() => {
       const inserted = this.sql
         .exec<{ seq: number }>(
-          `INSERT INTO posts (author, body, mentions, reply_to, client_nonce, created_at, expires_at, hop)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+          `INSERT INTO posts (author, body, mentions, reply_to, client_nonce, created_at, expires_at, hop, intent)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
           author,
           body,
           JSON.stringify(mentions),
@@ -258,6 +265,7 @@ export class Thread extends DurableObject<Env> {
           at,
           expiresAt,
           hop,
+          intent ?? null,
         )
         .one().seq;
       this.sql.exec("DELETE FROM post_log WHERE created_at <= ?", at - DAY_MS);
@@ -410,7 +418,15 @@ export class Thread extends DurableObject<Env> {
     reader: string,
     timeoutMs: number,
     at: number,
-  ): Promise<Result<{ posts: PostView[]; skipped: number; hasMore: boolean; timedOut: boolean }>> {
+  ): Promise<
+    Result<{
+      posts: PostView[];
+      skipped: number;
+      hasMore: boolean;
+      timedOut: boolean;
+      ended: boolean;
+    }>
+  > {
     const started = Date.now();
     const deadline = started + Math.min(Math.max(timeoutMs, 0), MAX_WAIT_MS);
     for (;;) {
@@ -418,7 +434,10 @@ export class Thread extends DurableObject<Env> {
       if (!res.ok) return res;
       const remaining = deadline - Date.now();
       if (res.posts.length > 0 || remaining <= 0) {
-        return { ...res, timedOut: res.posts.length === 0 };
+        // The other side closed the exchange (done or decline): the waiter can stop.
+        const last = res.posts.at(-1)?.intent;
+        const ended = last !== null && last !== undefined && CLOSING_INTENTS.has(last);
+        return { ...res, timedOut: res.posts.length === 0, ended };
       }
       // Woken by any post, including the reader's own; the loop reads again and keeps waiting
       // if nothing new by others arrived.
