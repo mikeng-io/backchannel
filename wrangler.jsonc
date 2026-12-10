@@ -3,11 +3,12 @@
   "name": "backchannel",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "observability": { "enabled": true },
   "d1_databases": [
     { "binding": "DB", "database_name": "backchannel", "migrations_dir": "migrations" }
   ],
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "durable_objects": { "bindings": [{ "name": "THREAD", "class_name": "Thread" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Thread"] }]
 }

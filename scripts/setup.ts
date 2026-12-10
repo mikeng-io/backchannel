@@ -7,11 +7,15 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import {
   configHasDatabaseId,
+  configHasKvId,
   DATABASE_NAME,
   findDatabaseId,
+  findKvId,
   hasSecret,
+  KV_TITLE,
   parseWorkersDevUrl,
   withDatabaseId,
+  withKvId,
 } from "./setup-steps.ts";
 
 const CONFIG_PATH = "wrangler.jsonc";
@@ -51,6 +55,24 @@ function ensureDatabase(): void {
   console.info(`  using D1 database ${id} (written to wrangler.jsonc)`);
 }
 
+function ensureKvNamespace(): void {
+  const config = readFileSync(CONFIG_PATH, "utf8");
+  if (configHasKvId(config)) {
+    console.info("  OAuth KV namespace already in wrangler.jsonc");
+    return;
+  }
+  let id = findKvId(wrangler(["kv", "namespace", "list"]), KV_TITLE);
+  if (id === undefined) {
+    wrangler(["kv", "namespace", "create", KV_TITLE]);
+    id = findKvId(wrangler(["kv", "namespace", "list"]), KV_TITLE);
+  }
+  if (id === undefined) {
+    throw new Error(`KV namespace "${KV_TITLE}" not found after create`);
+  }
+  writeFileSync(CONFIG_PATH, withKvId(config, id));
+  console.info(`  using KV namespace ${id} (written to wrangler.jsonc)`);
+}
+
 async function checkHealth(url: string): Promise<unknown> {
   // A fresh workers.dev route can take a few seconds to serve.
   for (let attempt = 1; attempt <= 10; attempt++) {
@@ -67,6 +89,9 @@ async function main(): Promise<void> {
 
   step("Ensuring D1 database");
   ensureDatabase();
+
+  step("Ensuring OAuth KV namespace");
+  ensureKvNamespace();
 
   step("Applying migrations");
   wrangler(["d1", "migrations", "apply", "DB", "--remote"]);

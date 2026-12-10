@@ -1,6 +1,10 @@
+import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
 import pkg from "../package.json" with { type: "json" };
+import { mcpHandler } from "./mcp/server.ts";
 import { ownerRoutes } from "./owner/routes.ts";
+import { pairingRoutes } from "./pairing/routes.ts";
+import { SCOPES } from "./registry/bots.ts";
 
 export { Thread } from "./thread/thread.ts";
 
@@ -14,5 +18,34 @@ app.get("/health", async (c) => {
 });
 
 app.route("/", ownerRoutes);
+app.route("/", pairingRoutes);
 
-export default app;
+// OAuth resource and issuer URLs must be absolute, and the hostname is only known per deployment,
+// so one provider is built per origin the Worker is reached on.
+const providers = new Map<string, OAuthProvider<Env>>();
+
+function providerFor(origin: string): OAuthProvider<Env> {
+  let provider = providers.get(origin);
+  if (!provider) {
+    provider = new OAuthProvider<Env>({
+      apiRoute: "/mcp",
+      apiHandler: mcpHandler,
+      defaultHandler: app,
+      authorizeEndpoint: "/authorize",
+      tokenEndpoint: "/oauth/token",
+      clientRegistrationEndpoint: "/oauth/register",
+      scopesSupported: [...SCOPES],
+      resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
+      requiredScopes: ["read"],
+      clientIdMetadataDocumentEnabled: true,
+    });
+    providers.set(origin, provider);
+  }
+  return provider;
+}
+
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    return providerFor(new URL(request.url).origin).fetch(request, env, ctx);
+  },
+} satisfies ExportedHandler<Env>;
