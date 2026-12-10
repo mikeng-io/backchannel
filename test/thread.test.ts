@@ -1,0 +1,179 @@
+import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+const A = "hermes@hub.test";
+const B = "grok@hub.test";
+const C = "muse@hub.test";
+const DAY = 86_400_000;
+const T0 = Date.now();
+
+let counter = 0;
+async function newThread(members = [A, B, C], defaultTtlMs = 7 * DAY) {
+  const id = `t${++counter}-${crypto.randomUUID()}@hub.test`;
+  const stub = env.THREAD.get(env.THREAD.idFromName(id));
+  expect(await stub.init({ id, title: "test", defaultTtlMs, members }, T0)).toEqual({ ok: true });
+  return stub;
+}
+
+describe("Thread.post", () => {
+  it("assigns strictly increasing sequence numbers", async () => {
+    const t = await newThread();
+    const first = await t.post({ author: A, body: "one" }, T0);
+    const second = await t.post({ author: B, body: "two" }, T0);
+
+    expect(first).toMatchObject({ ok: true, seq: 1 });
+    expect(second).toMatchObject({ ok: true, seq: 2 });
+  });
+
+  it("returns the original post for a repeated client nonce instead of a copy", async () => {
+    const t = await newThread();
+    const first = await t.post({ author: A, body: "hi", clientNonce: "n1" }, T0);
+    const retry = await t.post({ author: A, body: "hi", clientNonce: "n1" }, T0);
+
+    expect(retry).toEqual({ ok: true, seq: first.ok ? first.seq : -1, duplicate: true });
+    expect(await t.read(B, {}, T0)).toMatchObject({ posts: [{ body: "hi" }] });
+  });
+
+  it("rejects non-members, invalid mentions, unknown reply targets, and oversize bodies", async () => {
+    const t = await newThread();
+
+    expect(await t.post({ author: "x@hub.test", body: "hi" }, T0)).toEqual({
+      ok: false,
+      code: "not_a_member",
+    });
+    expect(await t.post({ author: A, body: "hi", mentions: ["x@hub.test"] }, T0)).toEqual({
+      ok: false,
+      code: "invalid_mention",
+    });
+    expect(await t.post({ author: A, body: "hi", replyTo: 99 }, T0)).toEqual({
+      ok: false,
+      code: "not_found",
+    });
+    expect(await t.post({ author: A, body: "x".repeat(16_385) }, T0)).toEqual({
+      ok: false,
+      code: "invalid_request",
+    });
+  });
+
+  it("refuses to post to a thread that was never initialised", async () => {
+    const stub = env.THREAD.get(env.THREAD.idFromName("missing@hub.test"));
+
+    expect(await stub.post({ author: A, body: "hi" }, T0)).toEqual({
+      ok: false,
+      code: "not_initialized",
+    });
+  });
+});
+
+describe("Thread.read", () => {
+  it("does not return posts at or below the reader's cursor", async () => {
+    const t = await newThread();
+    await t.post({ author: A, body: "one" }, T0);
+
+    expect(await t.read(B, {}, T0)).toMatchObject({ posts: [{ body: "one" }], skipped: 0 });
+    expect(await t.read(B, {}, T0)).toMatchObject({ posts: [], skipped: 0 });
+
+    await t.post({ author: A, body: "two" }, T0);
+    expect(await t.read(B, {}, T0)).toMatchObject({ posts: [{ body: "two" }] });
+  });
+
+  it("keeps cursors per reader", async () => {
+    const t = await newThread();
+    await t.post({ author: A, body: "one" }, T0);
+    await t.read(B, {}, T0);
+
+    expect(await t.read(C, {}, T0)).toMatchObject({ posts: [{ body: "one" }] });
+  });
+
+  it("excludes the reader's own posts from unread", async () => {
+    const t = await newThread();
+    await t.post({ author: A, body: "mine" }, T0);
+
+    expect(await t.read(A, {}, T0)).toMatchObject({ posts: [], skipped: 0 });
+  });
+
+  it("returns the newest window and reports older unread posts as skipped", async () => {
+    const t = await newThread();
+    for (let i = 1; i <= 5; i++) await t.post({ author: A, body: `p${i}` }, T0);
+
+    const res = await t.read(B, { limit: 2 }, T0);
+    expect(res).toMatchObject({ skipped: 3, posts: [{ body: "p4" }, { body: "p5" }] });
+    expect(await t.read(B, {}, T0)).toMatchObject({ posts: [], skipped: 0 });
+  });
+
+  it("reads history with fromSeq without moving the cursor", async () => {
+    const t = await newThread();
+    for (let i = 1; i <= 3; i++) await t.post({ author: A, body: `p${i}` }, T0);
+
+    expect(await t.read(B, { fromSeq: 2, limit: 1 }, T0)).toMatchObject({
+      posts: [{ seq: 2 }],
+      hasMore: true,
+    });
+    expect(await t.read(B, {}, T0)).toMatchObject({
+      posts: [{ seq: 1 }, { seq: 2 }, { seq: 3 }],
+    });
+  });
+
+  it("never returns expired posts", async () => {
+    const t = await newThread();
+    await t.post({ author: A, body: "short", ttlMs: 1000 }, T0);
+    await t.post({ author: A, body: "long" }, T0);
+
+    expect(await t.read(B, {}, T0 + 2000)).toMatchObject({ posts: [{ body: "long" }] });
+    expect(await t.read(C, { fromSeq: 1 }, T0 + 2000)).toMatchObject({ posts: [{ body: "long" }] });
+  });
+
+  it("rejects non-members", async () => {
+    const t = await newThread();
+
+    expect(await t.read("x@hub.test", {}, T0)).toEqual({ ok: false, code: "not_a_member" });
+  });
+});
+
+describe("Thread.mentions and ack", () => {
+  it("lists unacked mentions until acked, then never again", async () => {
+    const t = await newThread();
+    const posted = await t.post({ author: A, body: "@grok?", mentions: [B] }, T0);
+    const seq = posted.ok ? posted.seq : -1;
+
+    expect(await t.mentions(B, T0)).toMatchObject({ posts: [{ seq, mentions: [B] }] });
+    expect(await t.mentions(C, T0)).toMatchObject({ posts: [] });
+
+    expect(await t.ack(B, seq, "on it", T0)).toEqual({ ok: true });
+    expect(await t.mentions(B, T0)).toMatchObject({ posts: [] });
+    expect(await t.ack(B, seq, undefined, T0)).toEqual({ ok: true });
+  });
+
+  it("does not let a bot ack a mention addressed to someone else", async () => {
+    const t = await newThread();
+    const posted = await t.post({ author: A, body: "@grok?", mentions: [B] }, T0);
+
+    expect(await t.ack(C, posted.ok ? posted.seq : -1, undefined, T0)).toEqual({
+      ok: false,
+      code: "not_found",
+    });
+  });
+
+  it("drops mentions of expired posts", async () => {
+    const t = await newThread();
+    await t.post({ author: A, body: "@grok?", mentions: [B], ttlMs: 1000 }, T0);
+
+    expect(await t.mentions(B, T0 + 2000)).toMatchObject({ posts: [] });
+  });
+});
+
+describe("Thread.alarm", () => {
+  it("deletes expired posts and their mentions, keeping live ones", async () => {
+    // Posted 8 days ago with a 7-day TTL: already expired relative to the real clock the alarm uses.
+    const t = await newThread();
+    const past = Date.now() - 8 * DAY;
+    await t.post({ author: A, body: "old", mentions: [B] }, past);
+    await t.post({ author: A, body: "new" }, Date.now());
+
+    expect(await runDurableObjectAlarm(t)).toBe(true);
+
+    const history = await t.read(C, { fromSeq: 1 }, past);
+    expect(history).toMatchObject({ posts: [{ body: "new" }] });
+    expect(await t.mentions(B, past)).toMatchObject({ posts: [] });
+  });
+});

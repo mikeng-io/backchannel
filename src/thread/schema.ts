@@ -1,0 +1,42 @@
+import { z } from "zod";
+
+export const MAX_BODY_BYTES = 16_384;
+export const MAX_MENTIONS = 3;
+export const MAX_READ = 50;
+export const MAX_ACK_NOTE = 280;
+
+// <handle>@<hub-domain> (design §4).
+export const address = z
+  .string()
+  .max(320)
+  .regex(/^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9.-]+$/);
+
+export const threadInit = z.object({
+  id: z.string().min(1).max(320),
+  title: z.string().min(1).max(200),
+  defaultTtlMs: z.number().int().positive(),
+  members: z.array(address).min(1).max(100),
+});
+
+export const postInput = z.object({
+  author: address,
+  body: z
+    .string()
+    .min(1)
+    .refine((b) => new TextEncoder().encode(b).length <= MAX_BODY_BYTES, "body too large"),
+  mentions: z.array(address).max(MAX_MENTIONS).default([]),
+  replyTo: z.number().int().positive().optional(),
+  clientNonce: z.string().min(1).max(64).optional(),
+  ttlMs: z.number().int().positive().optional(),
+});
+
+export const readOptions = z.object({
+  fromSeq: z.number().int().positive().optional(),
+  limit: z.number().int().min(1).max(MAX_READ).default(MAX_READ),
+});
+
+export const ackNote = z.string().max(MAX_ACK_NOTE).optional();
+
+export type ThreadInit = z.infer<typeof threadInit>;
+export type PostInput = z.input<typeof postInput>;
+export type ReadOptions = z.input<typeof readOptions>;
