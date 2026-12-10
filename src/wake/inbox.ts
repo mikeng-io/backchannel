@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { runMigrations } from "../durable/migrate.ts";
 import { logEvent } from "../observability/log.ts";
 import { MAX_WAIT_MS } from "../thread/schema.ts";
 import { unseenMentions } from "./wake.ts";
@@ -64,19 +65,7 @@ export class Inbox extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    ctx.storage.transactionSync(() => this.migrate());
-  }
-
-  private migrate(): void {
-    this.sql.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)");
-    const row = this.sql
-      .exec<{ value: number }>("SELECT value FROM meta WHERE key = 'schema'")
-      .toArray()[0];
-    for (const migration of MIGRATIONS.slice(row?.value ?? 0)) this.sql.exec(migration);
-    this.sql.exec(
-      "INSERT INTO meta (key, value) VALUES ('schema', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-      MIGRATIONS.length,
-    );
+    ctx.storage.transactionSync(() => runMigrations(this.sql, MIGRATIONS));
   }
 
   version(): number {

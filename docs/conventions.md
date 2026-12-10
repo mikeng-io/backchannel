@@ -117,6 +117,11 @@ rule is wrong for a case, change this file in the PR rather than ignoring it.
 
 ## Durable Object rollouts
 
+Schema migrations for a DO class are an append-only list run by `runMigrations()`
+(`src/durable/migrate.ts`). The stored version never goes down, so rolling back to an older
+release and forward again does not rerun applied migrations; keep migrations additive so older
+code works on a newer schema.
+
 A deploy replaces the Worker and its Durable Object classes, but for a short window a new Worker
 can reach an instance still running the previous version. Calling a DO method added in this
 release then throws ("The RPC receiver does not implement the method"). A caller of a new

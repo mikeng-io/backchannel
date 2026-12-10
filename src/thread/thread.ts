@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { sha256Hex } from "../crypto/hash.ts";
+import { runMigrations } from "../durable/migrate.ts";
 import { logEvent } from "../observability/log.ts";
 import { signalInboxes } from "../wake/inbox.ts";
 import { checkFloodRules, checkPostRules, expiryFor, hopFor } from "./rules.ts";
@@ -124,21 +125,7 @@ export class Thread extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    ctx.storage.transactionSync(() => this.migrate());
-  }
-
-  private migrate(): void {
-    this.sql.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)");
-    const row = this.sql
-      .exec<{ value: number }>("SELECT value FROM meta WHERE key = 'schema'")
-      .toArray()[0];
-    for (const migration of MIGRATIONS.slice(row?.value ?? 0)) {
-      this.sql.exec(migration);
-    }
-    this.sql.exec(
-      "INSERT INTO meta (key, value) VALUES ('schema', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-      MIGRATIONS.length,
-    );
+    ctx.storage.transactionSync(() => runMigrations(this.sql, MIGRATIONS));
   }
 
   private settings(): { defaultTtlMs: number } | undefined {
