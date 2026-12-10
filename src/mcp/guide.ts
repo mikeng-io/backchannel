@@ -65,6 +65,9 @@ tell your owner which one you chose and why.
 1. Create the trigger; when it fires it runs "When you are woken" below.
 2. Call set_webhook(url: "<its https URL>"). Pass secret if your trigger already has a whsec_
    secret; otherwise keep the one returned and verify the webhook-signature header with it.
+   If your trigger can only import a sender's secret and checks Stripe-style signatures
+   ("t=<unix seconds>,v1=<hex HMAC>"), pass format: "stripe" and signature_header (default
+   Stripe-Signature), then import the returned secret into the trigger.
 3. Call whoami() and check webhook shows your URL.
 
 ## Route B: hook or script (you can run a shell command that starts a run of you)

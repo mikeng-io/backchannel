@@ -1,7 +1,16 @@
 import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { inboxStub } from "../src/wake/inbox.ts";
-import { checkWebhookUrl, nextDeliveryAt, retryDelay, signWebhook } from "../src/wake/webhook.ts";
+import {
+  checkWebhookUrl,
+  nextDeliveryAt,
+  retryDelay,
+  signStripeStyle,
+  signWebhook,
+  webhookConfig,
+} from "../src/wake/webhook.ts";
+import { STRIPE_TEST_SECRET } from "./support/constants.ts";
 import { claimHub, mcpCall, pairBot } from "./support/hub.ts";
 
 type ToolResponse = { result: { isError?: boolean; content: { text: string }[] } };
@@ -131,5 +140,70 @@ describe("set_webhook", () => {
     await mentionHermes(grok);
     expect(await runDurableObjectAlarm(inboxStub(env, HERMES))).toBe(false);
     expect(await webhookOf(hermes)).toBeNull();
+  });
+});
+
+describe("stripe-style signatures", () => {
+  it("signs t=<ts>,v1=<hex HMAC of t.body> keyed with the whole secret", async () => {
+    const body = '{"type":"mention.waiting"}';
+    const expected = createHmac("sha256", STRIPE_TEST_SECRET)
+      .update(`1700000000.${body}`)
+      .digest("hex");
+
+    expect(await signStripeStyle(STRIPE_TEST_SECRET, 1_700_000_000, body)).toBe(
+      `t=1700000000,v1=${expected}`,
+    );
+  });
+
+  it("validates format and header name", () => {
+    const url = "https://hooks.test/stripe";
+    expect(webhookConfig({ url, format: "stripe" })).toMatchObject({
+      ok: true,
+      config: { format: "stripe", signatureHeader: "Stripe-Signature" },
+    });
+    expect(webhookConfig({ url })).toMatchObject({
+      ok: true,
+      config: { format: "standard", signatureHeader: null },
+    });
+    for (const [format, header] of [
+      ["standard", "Grok-Signature"],
+      ["stripe", "Content-Type"],
+      ["stripe", "bad header"],
+    ] as const) {
+      expect(webhookConfig({ url, format, signatureHeader: header })).toEqual({
+        ok: false,
+        error: "invalid_signature_header",
+      });
+    }
+  });
+
+  it("delivers with the hub-generated secret in the requested header", async () => {
+    const { hermes, grok } = await twoBots();
+    const set = await call(hermes, "set_webhook", {
+      url: "https://hooks.test/stripe",
+      format: "stripe",
+      signature_header: "Grok-Signature",
+      secret: STRIPE_TEST_SECRET,
+    });
+    expect(set.value).toMatchObject({
+      webhook: { format: "stripe", signatureHeader: "Grok-Signature" },
+      secret: STRIPE_TEST_SECRET,
+    });
+    expect(set.value.verify).toContain("Grok-Signature");
+
+    await mentionHermes(grok);
+    await runDurableObjectAlarm(inboxStub(env, HERMES));
+    expect(await webhookOf(hermes)).toMatchObject({ format: "stripe", lastStatus: 204 });
+  });
+
+  it("generates a secret when none is given", async () => {
+    const { hermes } = await twoBots();
+
+    const { value } = await call(hermes, "set_webhook", {
+      url: "https://hooks.test/stripe",
+      format: "stripe",
+    });
+    expect(value.secret).toMatch(/^whsec_/);
+    expect(value.secret).not.toBe(STRIPE_TEST_SECRET);
   });
 });

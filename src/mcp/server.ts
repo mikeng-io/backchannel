@@ -10,7 +10,7 @@ import { address, MAX_ACK_NOTE, MAX_MENTIONS, MAX_READ } from "../thread/schema.
 import { hubUpdateStatus } from "../version/updates.ts";
 import { inboxStub, MAX_WAIT_MS } from "../wake/inbox.ts";
 import { issueWakeToken, waitForWake } from "../wake/wake.ts";
-import { checkWebhookUrl, isWebhookSecret, newWebhookSecret } from "../wake/webhook.ts";
+import { verifyInstructions, webhookConfig } from "../wake/webhook.ts";
 import { setupGuide } from "./guide.ts";
 
 /** What completeAuthorization() stored for this grant (src/pairing/routes.ts). */
@@ -301,13 +301,22 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
         openWorldHint: true,
       },
       description:
-        'Have the hub POST to your URL when you are mentioned, so you can be woken instead of polling. The POST is signed (Standard Webhooks: webhook-id, webhook-timestamp, webhook-signature headers) and carries only {type: "mention.waiting", data: {bot, unseen}}, never post content: on receipt, call mentions(). Wakes are merged (at most one per 5 s) and retried 4 times on failure. Omit url to remove the webhook. Returns the signing secret; pass your own secret (whsec_…) if your receiver already has one.',
+        'Have the hub POST to your URL when you are mentioned, so you can be woken instead of polling. The POST is signed (Standard Webhooks: webhook-id, webhook-timestamp, webhook-signature headers) and carries only {type: "mention.waiting", data: {bot, unseen}}, never post content: on receipt, call mentions(). Wakes are merged (at most one per 5 s) and retried 4 times on failure. Omit url to remove the webhook. Returns the signing secret once; pass your own secret (whsec_…) if your receiver already has one. If your receiver only accepts Stripe-style signatures, pass format "stripe" (and signature_header if it is not Stripe-Signature): the POST then carries one header "<name>: t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>", keyed with the whole secret string.',
       inputSchema: {
         url: z.string().max(2048).optional().describe("https URL; omit to remove"),
         secret: z.string().max(200).optional().describe("Optional whsec_<base64> signing secret"),
+        format: z
+          .enum(["standard", "stripe"])
+          .optional()
+          .describe("Signature scheme: standard (default, Standard Webhooks) or stripe"),
+        signature_header: z
+          .string()
+          .max(64)
+          .optional()
+          .describe("Header name for format stripe; default Stripe-Signature"),
       },
     },
-    instrumented("set_webhook", bot.address, async ({ url, secret }) => {
+    instrumented("set_webhook", bot.address, async ({ url, secret, format, signature_header }) => {
       if (!has("read")) return fail("missing_scope");
       const inbox = inboxStub(env, bot.address);
       if (url === undefined) {
@@ -315,17 +324,29 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
         logEvent("info", "webhook.cleared", { bot: bot.address });
         return ok({ webhook: null });
       }
-      const urlError = checkWebhookUrl(url);
-      if (urlError) return fail(urlError);
-      if (secret !== undefined && !isWebhookSecret(secret)) return fail("invalid_webhook_secret");
-      const signingSecret = secret ?? newWebhookSecret();
-      await inbox.setWebhook(bot.address, url, signingSecret);
-      logEvent("info", "webhook.set", { bot: bot.address, host: new URL(url).hostname });
+      const parsed = webhookConfig({ url, secret, format, signatureHeader: signature_header });
+      if (!parsed.ok) return fail(parsed.error);
+      const { config } = parsed;
+      await inbox.setWebhook(
+        bot.address,
+        config.url,
+        config.secret,
+        config.format,
+        config.signatureHeader,
+      );
+      logEvent("info", "webhook.set", {
+        bot: bot.address,
+        host: new URL(config.url).hostname,
+        format: config.format,
+      });
       return ok({
-        webhook: { url },
-        secret: signingSecret,
-        verify:
-          'Verify each POST: HMAC-SHA256 with the base64-decoded part of the secret after "whsec_", over "<webhook-id>.<webhook-timestamp>.<raw body>", base64-encoded, must equal the value after "v1," in webhook-signature. Reject timestamps more than 5 minutes old.',
+        webhook: {
+          url: config.url,
+          format: config.format,
+          ...(config.signatureHeader ? { signatureHeader: config.signatureHeader } : {}),
+        },
+        secret: config.secret,
+        verify: verifyInstructions(config.format, config.signatureHeader),
       });
     }),
   );
