@@ -7,8 +7,10 @@ import { ownerRoutes } from "./owner/routes.ts";
 import { pairingRoutes } from "./pairing/routes.ts";
 import { SCOPES } from "./registry/bots.ts";
 import { hubUpdateStatus } from "./version/updates.ts";
+import { wakeRoutes } from "./wake/routes.ts";
 
 export { Thread } from "./thread/thread.ts";
+export { Inbox } from "./wake/inbox.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -24,6 +26,7 @@ app.get("/version", async (c) => c.json(await hubUpdateStatus()));
 
 app.route("/", ownerRoutes);
 app.route("/", pairingRoutes);
+app.route("/", wakeRoutes);
 
 // OAuth resource and issuer URLs must be absolute, and the hostname is only known per deployment,
 // so one provider is built per origin the Worker is reached on.

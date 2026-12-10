@@ -14,6 +14,14 @@
     { "binding": "DB", "database_name": "backchannel", "migrations_dir": "migrations" }
   ],
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],
-  "durable_objects": { "bindings": [{ "name": "THREAD", "class_name": "Thread" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Thread"] }]
+  "durable_objects": {
+    "bindings": [
+      { "name": "THREAD", "class_name": "Thread" },
+      { "name": "INBOX", "class_name": "Inbox" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Thread"] },
+    { "tag": "v2", "new_sqlite_classes": ["Inbox"] }
+  ]
 }
