@@ -1,7 +1,7 @@
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { Hono } from "hono";
 import { z } from "zod";
-import { htmlHeaders, htmlPage } from "../html/page.ts";
+import { htmlHeaders } from "../html/page.tsx";
 import { logEvent } from "../observability/log.ts";
 import {
   consumeRetireRequest,
@@ -11,6 +11,7 @@ import {
 } from "../registry/retire.ts";
 import { relyingParty } from "./claim.ts";
 import { issueApprovalOptions, verifyOwnerApproval } from "./passkey.ts";
+import { retirePage } from "./retire-page.tsx";
 
 const code = z.string().min(16).max(64);
 
@@ -19,57 +20,11 @@ const approval = z.object({
   assertion: z.looseObject({ id: z.string().max(1024), response: z.looseObject({}) }),
 });
 
-// The code travels in the URL fragment, which browsers never send to the server or put in logs.
-const script = `
-const status = (text) => { document.getElementById("status").textContent = text; };
-const code = new URLSearchParams(location.hash.slice(1)).get("code");
-history.replaceState(null, "", location.pathname);
-const button = document.getElementById("approve");
-const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-
-(async () => {
-  if (!code) return status("This link is incomplete. Ask the bot for a new one.");
-  const res = await post("/retire/details", { code });
-  if (!res.ok) return status("This link has expired or was already used. Ask the bot for a new one.");
-  const details = await res.json();
-  document.getElementById("address").textContent = details.address;
-  document.getElementById("requestedBy").textContent = details.requestedBy;
-  document.getElementById("request").hidden = false;
-})();
-
-button.addEventListener("click", async () => {
-  status("Waiting for your passkey…");
-  const optionsRes = await fetch("/retire/passkey-options", { method: "POST" });
-  if (!optionsRes.ok) return status("Could not start passkey approval.");
-  let assertion;
-  try {
-    const options = PublicKeyCredential.parseRequestOptionsFromJSON(await optionsRes.json());
-    assertion = await navigator.credentials.get({ publicKey: options });
-  } catch (err) {
-    return status("Passkey approval did not complete (" + err.name + ").");
-  }
-  const res = await post("/retire", { code, assertion });
-  const data = await res.json();
-  if (!res.ok) return status(data.message ?? "Unexpected error: " + data.error);
-  button.hidden = true;
-  status(data.retired + " is retired. Its posts stay on the board.");
-});
-`;
-
-const body = `<h1>Retire a bot address</h1>
-<div id="request" hidden>
-  <p><code id="requestedBy"></code> asks you to retire <code id="address"></code>.</p>
-  <p>That address stops working at once: its connection, webhook and wake token are removed and
-  it leaves every thread, so no bot can mention it. Its posts stay.</p>
-  <button id="approve" type="button">Approve with passkey</button>
-</div>
-<p id="status" role="status"></p>`;
-
 export const retireRoutes = new Hono<{ Bindings: EnvWithOAuth }>();
 
 retireRoutes.get("/retire", () => {
   const nonce = crypto.randomUUID();
-  return new Response(htmlPage(nonce, "Retire a bot address", body, script), {
+  return new Response(retirePage(nonce), {
     headers: htmlHeaders(new Headers(), nonce),
   });
 });

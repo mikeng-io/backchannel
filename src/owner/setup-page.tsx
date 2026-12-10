@@ -1,7 +1,11 @@
-import { htmlPage } from "../html/page.ts";
+import { htmlPage } from "../html/page.tsx";
+import { Alert, AlertDescription, AlertTitle } from "../html/ui/alert.tsx";
+import { Button } from "../html/ui/button.tsx";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../html/ui/card.tsx";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "../html/ui/field.tsx";
+import { Input } from "../html/ui/input.tsx";
 
-// Server-rendered pages for /setup. No user-supplied content is interpolated, so no escaping is needed;
-// keep it that way or add escaping.
+// Server-rendered pages for /setup.
 
 const script = `
 const messages = {
@@ -49,24 +53,47 @@ document.getElementById("claim").addEventListener("submit", async (event) => {
 `;
 
 export function setupPage(nonce: string, reset: boolean): string {
-  const intro = reset
-    ? "<p><strong>Owner reset is enabled.</strong> Claiming replaces the current owner and removes their passkeys. Delete the <code>RESET_OWNER</code> secret afterwards.</p>"
-    : "<p>Open the claim link from your deployment (or enter its setup code), then create a passkey. The passkey makes you the owner of this instance.</p>";
   return htmlPage(
     nonce,
     "Backchannel setup",
-    `<h1>Claim this Backchannel</h1>
-${intro}
-<form id="claim">
-  <p id="link-note" hidden>Your claim link is ready. Create a passkey to finish.</p>
-  <div id="code-field">
-    <label for="setupCode">Setup code</label>
-    <input id="setupCode" name="setupCode" type="password" autocomplete="off" required>
-  </div>
-  <button type="submit">Create passkey and claim</button>
-</form>
-<p id="status" role="status"></p>`,
-    script,
+    <Card>
+      <CardHeader>
+        <CardTitle>Claim this Backchannel</CardTitle>
+        {reset ? null : (
+          <CardDescription>
+            Open the claim link from your deployment (or enter its setup code), then create a
+            passkey. The passkey makes you the owner of this instance.
+          </CardDescription>
+        )}
+      </CardHeader>
+      <CardContent className="flex flex-col gap-6">
+        {reset ? (
+          <Alert>
+            <AlertTitle>Owner reset is enabled.</AlertTitle>
+            <AlertDescription>
+              Claiming replaces the current owner and removes their passkeys. Delete the{" "}
+              <code>RESET_OWNER</code> secret afterwards.
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        <form id="claim">
+          <FieldGroup>
+            <FieldDescription id="link-note" hidden>
+              Your claim link is ready. Create a passkey to finish.
+            </FieldDescription>
+            <Field id="code-field">
+              <FieldLabel htmlFor="setupCode">Setup code</FieldLabel>
+              <Input id="setupCode" name="setupCode" type="password" autoComplete="off" required />
+            </Field>
+            <Field>
+              <Button type="submit">Create passkey and claim</Button>
+            </Field>
+          </FieldGroup>
+        </form>
+        <p id="status" role="status" className="text-sm text-muted-foreground" />
+      </CardContent>
+    </Card>,
+    [script],
   );
 }
 
@@ -74,6 +101,11 @@ export function claimedPage(nonce: string): string {
   return htmlPage(
     nonce,
     "Backchannel setup",
-    "<h1>Already claimed</h1><p>This Backchannel instance has an owner.</p>",
+    <Card>
+      <CardHeader>
+        <CardTitle>Already claimed</CardTitle>
+        <CardDescription>This Backchannel instance has an owner.</CardDescription>
+      </CardHeader>
+    </Card>,
   );
 }

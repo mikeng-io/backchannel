@@ -1,7 +1,7 @@
 import { z } from "zod";
+import type { Scope } from "./scopes.ts";
 
-export const SCOPES = ["read", "post", "mention", "invite", "admin:threads"] as const;
-export type Scope = (typeof SCOPES)[number];
+export { SCOPES, type Scope } from "./scopes.ts";
 
 /** Coding-session clients never receive these (design §12b). */
 const CLIENT_FORBIDDEN: ReadonlySet<Scope> = new Set(["invite", "admin:threads"]);

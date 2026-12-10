@@ -21,9 +21,12 @@ and docs disagree silently.
 
 ```
 src/            Worker source (entry: src/index.ts)
+src/html/ui/    Stock shadcn/ui components, written by `bunx shadcn add` (components.json); do not
+                edit or reformat them. Pages compose them in src/owner and src/pairing
 migrations/     D1 migrations, append-only (`bun run db:migrate` applies them remotely)
 scripts/        Release build (`bun run release`) and the API-only deployer (`deploy.ts`); pure
-                planning in `deploy-plan.ts` is tested in workerd
+                planning in `deploy-plan.ts` is tested in workerd. `build-ui.ts` compiles the
+                page stylesheet and consent-page bundle; `test`, `dev` and `release` run it first
 INSTALL.md      Agent-readable install guide; keep it in step with scripts/deploy.ts
 docker/         Toolchain image (oven/bun) used by compose.yaml and CI
 test/           Vitest tests, run inside workerd via @cloudflare/vitest-plugin

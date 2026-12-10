@@ -27,6 +27,7 @@ type WranglerConfig = {
 };
 
 mkdirSync(OUT, { recursive: true });
+run("bun", ["scripts/build-ui.ts"]);
 run("bunx", ["wrangler", "deploy", "--dry-run", "--outdir", BUNDLE]);
 run("bun", [
   "build",
