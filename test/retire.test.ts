@@ -16,7 +16,7 @@ async function pairAs(passkey: Awaited<ReturnType<typeof claimHub>>, handle: str
       clientName: handle,
       botHandle: handle,
       kind: "vendor",
-      scopes: ["read", "post"],
+      scopes: ["read", "post", "mention"],
     })
   ).access_token;
 }
@@ -54,5 +54,12 @@ describe("retire", () => {
     expect(
       (await call(grok, "read", { thread: "lobby@hub.test", from_seq: 1 })).value.posts,
     ).toMatchObject([{ author: "cursor@hub.test", body: "old name" }]);
+    expect(
+      await call(grok, "post", {
+        thread: "lobby@hub.test",
+        body: "hi",
+        mentions: ["cursor@hub.test"],
+      }),
+    ).toEqual({ isError: true, value: { error: "invalid_mention" } });
   });
 });

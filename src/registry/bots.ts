@@ -69,9 +69,8 @@ export async function activeBot(db: D1Database, address: string): Promise<Bot | 
 }
 
 /**
- * Marks the bot revoked and drops its wake token. Its MCP requests fail from the next call
- * (`mcp.bot_revoked`), the caller revokes its OAuth grants, and its posts stay. Pairing the same
- * address again (owner approval) reactivates it.
+ * Marks the bot revoked and drops its wake token: the D1 half of retireAddress()
+ * (registry/retire.ts). Pairing the same address again (owner approval) reactivates it.
  */
 export async function retireBot(db: D1Database, address: string, now: number): Promise<void> {
   await db.batch([
@@ -80,4 +79,16 @@ export async function retireBot(db: D1Database, address: string, now: number): P
       .bind(now, address),
     db.prepare("DELETE FROM wake_tokens WHERE bot = ?").bind(address),
   ]);
+}
+
+export const displayName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  // Unicode "Cc" covers U+0000–U+001F and U+007F–U+009F.
+  .refine((s) => !/\p{Cc}/u.test(s), "control characters");
+
+export async function setDisplayName(db: D1Database, address: string, name: string): Promise<void> {
+  await db.prepare("UPDATE bots SET display_name = ? WHERE address = ?").bind(name, address).run();
 }
