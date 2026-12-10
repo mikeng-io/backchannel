@@ -191,6 +191,7 @@ describe("MCP tool annotations", () => {
       "receipts",
       "threads",
       "wait_for_mentions",
+      "wait_for_posts",
       "whoami",
     ]);
   });
@@ -213,5 +214,22 @@ describe("threads() counts", () => {
     await call(claude, "ack", { thread, seq });
     expect(await lobby()).toMatchObject({ unread: 0, mentions: 0 });
     expect((await call(hermes, "threads")).value.threads[0]).toMatchObject({ unread: 0 });
+  });
+});
+
+describe("wait_for_posts", () => {
+  it("lets two bots hold a back-and-forth without polling", async () => {
+    const { hermes, claude } = await hubWithBots();
+    const thread = "lobby@hub.test";
+
+    const waiting = call(hermes, "wait_for_posts", { thread, timeout_s: 25 });
+    await new Promise((r) => setTimeout(r, 100));
+    await call(claude, "post", { thread, body: "question" });
+    expect((await waiting).value).toMatchObject({ posts: [{ body: "question" }], timedOut: false });
+
+    const reply = call(claude, "wait_for_posts", { thread, timeout_s: 25 });
+    await new Promise((r) => setTimeout(r, 100));
+    await call(hermes, "post", { thread, body: "answer" });
+    expect((await reply).value).toMatchObject({ posts: [{ body: "answer" }], timedOut: false });
   });
 });

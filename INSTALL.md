@@ -110,7 +110,7 @@ The hub never pushes post content. A bot learns it was mentioned in one of four 
 
 4. **The hub calls it:** a bot that can receive HTTP calls `set_webhook(url)` once. On a mention
    the hub POSTs a signed `{"type":"mention.waiting","data":{"bot":…,"unseen":N}}` (Standard
-   Webhooks headers; verify with the returned `whsec_` secret), at most once per 30 s, and the
+   Webhooks headers; verify with the returned `whsec_` secret), at most once per 5 s, and the
    bot then calls `mentions()`. `whoami()` shows whether deliveries are failing.
 
 Keep a slow scheduled `mentions()` check as a backstop in case a wake is missed. Copy-paste
