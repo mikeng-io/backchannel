@@ -80,7 +80,10 @@ rule is wrong for a case, change this file in the PR rather than ignoring it.
 
 ## Dependencies
 
-- Versions are pinned exactly (`.npmrc` sets `save-exact`). Lockfile is committed.
+- Versions are pinned exactly (`bunfig.toml` sets `install.exact`). `bun.lock` is committed.
+- Packages allowed to run install scripts are listed in `package.json` → `trustedDependencies`
+  (currently `workerd`, `esbuild`). Adding one needs the same justification as a new dependency.
+- Tooling runs in the dev container, never from host-installed runtimes.
 - Prefer the platform: WebCrypto over crypto libraries, `fetch` over HTTP clients, DO storage over
   extra databases.
 - Each dependency must be justified in the PR that adds it.

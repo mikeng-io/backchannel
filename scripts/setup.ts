@@ -1,5 +1,5 @@
 // Idempotent first deploy for agents and humans with a shell. See docs/design/v1.md §17.
-// Usage: npm run setup [-- --rotate-setup-code]
+// Usage: bun run setup [--rotate-setup-code]
 // Auth: CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID, or a prior `wrangler login`.
 
 import { spawnSync } from "node:child_process";
@@ -22,7 +22,7 @@ const CONFIG_PATH = "wrangler.jsonc";
 const rotate = process.argv.includes("--rotate-setup-code");
 
 function wrangler(args: string[], input?: string): string {
-  const res = spawnSync("npx", ["wrangler", ...args], {
+  const res = spawnSync("bunx", ["wrangler", ...args], {
     encoding: "utf8",
     input,
     env: { ...process.env, CI: "true" }, // non-interactive: no confirmation prompts

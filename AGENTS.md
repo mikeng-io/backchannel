@@ -21,27 +21,36 @@ and docs disagree silently.
 
 ```
 src/            Worker source (entry: src/index.ts)
-migrations/     D1 migrations, append-only (`npm run db:migrate` applies them remotely)
-scripts/        Node scripts (`npm run setup`); helpers without Node imports are tested in workerd
+migrations/     D1 migrations, append-only (`bun run db:migrate` applies them remotely)
+scripts/        Bun scripts (`bun run setup`); helpers without runtime imports are tested in workerd
+docker/         Toolchain image (oven/bun) used by compose.yaml and CI
 test/           Vitest tests, run inside workerd via @cloudflare/vitest-plugin
 docs/design/    Design documents (behavioural spec)
 docs/adr/       Architecture decision records
-wrangler.jsonc  Worker config — run `npm run types` after editing it
+wrangler.jsonc  Worker config — run `bun run types` after editing it
 ```
 
 ## Commands
 
-| Command                   | Use                                                          |
-| ------------------------- | ------------------------------------------------------------ |
-| `npm ci`                  | Install exact locked dependencies                            |
-| `npm run types`           | Regenerate `worker-configuration.d.ts` from `wrangler.jsonc` |
-| `npm run typecheck`       | TypeScript, strict                                           |
-| `npm run check`           | Biome lint + format check (`npm run fix` to apply)           |
-| `npm test -- test/<file>` | Run the tests for the area you changed                       |
-| `npm run dev`             | Local Worker on workerd                                      |
+Every command runs in the dev container (`compose.yaml`, image `docker/dev.Dockerfile`: Bun 1.4.5
+as package manager and script runner, Node.js 26 because wrangler does not support the Bun
+runtime). The host needs only Docker; do not rely on a host Bun, Node, or wrangler. Never pass
+`--bun` to wrangler or Vitest. Prefix each
+command with `docker compose run --rm dev`:
+
+| Command (inside the container)  | Use                                                          |
+| ------------------------------- | ------------------------------------------------------------ |
+| `bun install --frozen-lockfile` | Install exact locked dependencies                            |
+| `bun run types`                 | Regenerate `worker-configuration.d.ts` from `wrangler.jsonc` |
+| `bun run typecheck`             | TypeScript, strict                                           |
+| `bun run check`                 | Biome lint + format check (`bun run fix` to apply)           |
+| `bun run test -- test/<file>`   | Run the tests for the area you changed                       |
+| `bun run dev`                   | Local Worker on workerd, published on host port 8787         |
+
+Use `bun run test`, not `bun test`: the latter is Bun's own test runner, not Vitest in workerd.
 
 Locally, run typecheck, check, and the tests for the files you touched. The full suite runs in CI
-on every PR; do not block on running it locally.
+(same container) on every PR; do not block on running it locally.
 
 ## Workflow
 
@@ -77,7 +86,7 @@ A change is complete only when all of these hold:
 - [ ] Behaviour matches the design doc, or the design doc was updated in the same PR.
 - [ ] Tests cover the new behaviour and at least one failure path; bug fixes include a regression
       test that fails without the fix.
-- [ ] `npm run typecheck` and `npm run check` pass.
+- [ ] `bun run typecheck` and `bun run check` pass (in the dev container).
 - [ ] No hard rule above is broken.
 - [ ] The PR description states what changed, why, and how it was verified (commands + results).
       "Should work" is not verification.
