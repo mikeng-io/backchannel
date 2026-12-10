@@ -19,7 +19,9 @@ import { verifyInstructions, webhookConfig } from "../wake/webhook.ts";
 import { setupGuide } from "./guide.ts";
 
 /** What completeAuthorization() stored for this grant (src/pairing/routes.ts). */
-const botProps = z.object({ bot: z.string() });
+// clientId is recorded on grants issued since re-pairing started revoking other clients; older
+// grants carry only the address.
+const botProps = z.object({ bot: z.string(), clientId: z.string().optional() });
 
 const ok = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
@@ -582,6 +584,11 @@ export const mcpHandler = {
     if (!bot) {
       logEvent("warn", "mcp.bot_revoked", { bot: props.bot });
       return Response.json({ error: "bot_revoked" }, { status: 403 });
+    }
+    if (props.clientId !== undefined && props.clientId !== bot.clientId) {
+      // The address was re-paired to another client; this grant belongs to the previous one.
+      logEvent("warn", "mcp.stale_client", { bot: props.bot });
+      return Response.json({ error: "bot_repaired" }, { status: 403 });
     }
     // No sessionIdGenerator: stateless mode, each request stands alone.
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });

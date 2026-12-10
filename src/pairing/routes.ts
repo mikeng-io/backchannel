@@ -18,6 +18,7 @@ import {
   SCOPES,
   suggestHandle,
 } from "../registry/bots.ts";
+import { revokeGrants } from "../registry/retire.ts";
 import { joinLobby } from "../registry/threads.ts";
 import { consentPage } from "./consent-page.tsx";
 import { pairingErrorPage } from "./error-page.tsx";
@@ -163,9 +164,12 @@ pairingRoutes.post("/authorize", async (c) => {
     userId: address,
     metadata: {},
     scope: approved.request.scope,
-    props: { bot: address },
+    props: { bot: address, clientId: approved.request.clientId },
     revokeExistingGrants: true,
   });
+  // revokeExistingGrants only covers this client's earlier grants. Re-pairing moves the address
+  // to this client, so every other client's grant for it goes too.
+  await revokeGrants(oauth, address, approved.request.clientId);
   logEvent("info", "bot.paired", { bot: address, kind, scopes: granted });
   return Response.json({ redirectTo }, { headers: approved.headers });
 });

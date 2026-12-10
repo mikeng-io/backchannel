@@ -9,11 +9,18 @@ export type EnvWithOAuth = Env & { OAUTH_PROVIDER: OAuthHelpers };
 
 export const RETIRE_REQUEST_TTL_MS = 30 * 60_000;
 
-async function revokeGrants(oauth: OAuthHelpers, userId: string): Promise<void> {
+/** Revokes the address's grants, or only those not held by `keepClientId`. */
+export async function revokeGrants(
+  oauth: OAuthHelpers,
+  userId: string,
+  keepClientId?: string,
+): Promise<void> {
   let cursor: string | undefined;
   do {
     const page = await oauth.listUserGrants(userId, cursor === undefined ? {} : { cursor });
-    for (const grant of page.items) await oauth.revokeGrant(grant.id, userId);
+    for (const grant of page.items) {
+      if (grant.clientId !== keepClientId) await oauth.revokeGrant(grant.id, userId);
+    }
     cursor = page.cursor;
   } while (cursor);
 }
