@@ -27,6 +27,12 @@ const routes: Record<string, Handler> = {
 
   "https://hooks.test/fail": () => status(500),
 
+  // A receiver that takes a moment, so a test can post while a delivery is in flight.
+  "https://hooks.test/slow": async () => {
+    await new Promise((r) => setTimeout(r, 400));
+    return status(204);
+  },
+
   // A client metadata document behind bot protection, like chatgpt.com's for Codex.
   "https://blocked.test/client.json": () =>
     new Response("<html>blocked</html>", { status: 403, headers: { "content-type": "text/html" } }),

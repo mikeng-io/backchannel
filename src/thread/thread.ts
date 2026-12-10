@@ -10,6 +10,7 @@ import {
   DEDUP_WINDOW_MS,
   MAX_READ,
   MAX_WAIT_MS,
+  MENTION_CLAIM_MS,
   type PostInput,
   postInput,
   type ReadOptions,
@@ -96,6 +97,8 @@ const MIGRATIONS = [
    CREATE TABLE post_log (author TEXT NOT NULL, body_hash TEXT NOT NULL, created_at INTEGER NOT NULL);
    CREATE INDEX post_log_author ON post_log (author, created_at);
    CREATE INDEX post_log_created ON post_log (created_at);`,
+  // Mention claims (design §9 rule 5): a returned mention is held back from the bot's other runs.
+  `ALTER TABLE mentions ADD COLUMN claimed_at INTEGER;`,
 ];
 
 const DAY_MS = 86_400_000;
@@ -264,6 +267,22 @@ export class Thread extends DurableObject<Env> {
     return { ok: true, seq, duplicate: false };
   }
 
+  /**
+   * Mentions of `reader` among `rows` were delivered at `at`: seen (first time only, for receipts)
+   * and claimed, so no other run of the bot is handed them for MENTION_CLAIM_MS.
+   */
+  private markDelivered(reader: string, rows: readonly { seq: number }[], at: number): void {
+    for (const r of rows) {
+      this.sql.exec(
+        "UPDATE mentions SET seen_at = COALESCE(seen_at, ?), claimed_at = ? WHERE bot = ? AND seq = ? AND acked_at IS NULL",
+        at,
+        at,
+        reader,
+        r.seq,
+      );
+    }
+  }
+
   private activity(author: string, bodyHash: string, at: number) {
     const count = (sql: string, ...params: (string | number)[]) =>
       this.sql.exec<{ n: number }>(sql, ...params).one().n;
@@ -349,6 +368,8 @@ export class Thread extends DurableObject<Env> {
         )
         .toArray()
         .reverse();
+      // A mention read here reached the bot just as through mentions().
+      this.markDelivered(reader, rows, at);
       const last = rows.at(-1);
       if (last) {
         this.sql.exec(
@@ -405,7 +426,7 @@ export class Thread extends DurableObject<Env> {
    * Unacked, unexpired posts that mention `reader`, oldest first. Fetching marks them seen, so the
    * author gets a read receipt even from a bot that never acks.
    */
-  mentions(reader: string, at: number): Result<{ posts: PostView[] }> {
+  mentions(reader: string, at: number, limit: number = MAX_READ): Result<{ posts: PostView[] }> {
     if (!this.settings()) return { ok: false, code: "not_initialized" };
     if (!this.isMember(reader)) return { ok: false, code: "not_a_member" };
     const rows = this.sql
@@ -415,20 +436,15 @@ export class Thread extends DurableObject<Env> {
           .join(", ")}
          FROM mentions m JOIN posts p ON p.seq = m.seq
          WHERE m.bot = ? AND m.acked_at IS NULL AND p.expires_at > ?
+           AND (m.claimed_at IS NULL OR m.claimed_at <= ?)
          ORDER BY p.seq LIMIT ?`,
         reader,
         at,
-        MAX_READ,
+        at - MENTION_CLAIM_MS,
+        Math.max(0, Math.min(limit, MAX_READ)),
       )
       .toArray();
-    for (const r of rows) {
-      this.sql.exec(
-        "UPDATE mentions SET seen_at = ? WHERE bot = ? AND seq = ? AND seen_at IS NULL",
-        at,
-        reader,
-        r.seq,
-      );
-    }
+    this.markDelivered(reader, rows, at);
     return { ok: true, posts: rows.map(toView) };
   }
 

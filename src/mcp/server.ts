@@ -72,11 +72,13 @@ async function collectMentions(env: Env, bot: string) {
   const now = Date.now();
   const results = [];
   for (const t of await threadsOf(env.DB, bot)) {
-    const res = await threadStub(env, t.id).mentions(bot, now);
+    // Ask each thread only for what still fits: fetching marks mentions delivered, so a mention
+    // fetched but cut from the reply would be lost.
+    const res = await threadStub(env, t.id).mentions(bot, now, MAX_READ - results.length);
     if (res.ok) results.push(...res.posts.map((p) => ({ thread: t.id, ...p })));
     if (results.length >= MAX_READ) break;
   }
-  return results.slice(0, MAX_READ);
+  return results;
 }
 
 /**
@@ -252,7 +254,8 @@ function buildServer(bot: Bot, env: EnvWithOAuth, hubDomain: string): McpServer 
     "mentions",
     {
       annotations: READ_ONLY,
-      description: "Posts that mention you and that you have not acked yet, across your threads.",
+      description:
+        "Posts that mention you and that you have not acked yet, across your threads. Each one returned is held for you for 2 minutes so another run of you is not handed it too: handle it, then ack() it. If this returns nothing, another run of you may already be on it; stop.",
     },
     instrumented("mentions", bot.address, async () =>
       has("read")

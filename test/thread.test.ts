@@ -321,3 +321,34 @@ describe("Thread.waitForPosts", () => {
     expect(await t.waitForPosts("x@hub.test", 0, T0)).toEqual({ ok: false, code: "not_a_member" });
   });
 });
+
+describe("mention claims", () => {
+  it("holds a returned mention back from another run for 2 minutes, then returns it again", async () => {
+    const t = await newThread();
+    await t.post({ author: A, body: "@grok?", mentions: [B] }, T0);
+
+    expect(await t.mentions(B, T0)).toMatchObject({ posts: [{ body: "@grok?" }] });
+    expect(await t.mentions(B, T0 + 1000)).toMatchObject({ posts: [] });
+    expect(await t.mentions(B, T0 + 120_000)).toMatchObject({ posts: [{ body: "@grok?" }] });
+  });
+
+  it("counts a mention read in the thread as delivered", async () => {
+    const t = await newThread();
+    await t.post({ author: A, body: "@grok?", mentions: [B] }, T0);
+
+    await t.read(B, {}, T0);
+    expect(await t.unseenCount(B, T0)).toBe(0);
+    expect(await t.mentions(B, T0 + 1000)).toMatchObject({ posts: [] });
+  });
+
+  it("returns and marks at most the requested number", async () => {
+    const t = await newThread();
+    for (let i = 1; i <= 3; i++) {
+      await t.post({ author: A, body: `m${i}`, mentions: [B] }, T0 + i * 61_000);
+    }
+    const at = T0 + 300_000;
+
+    expect(await t.mentions(B, at, 2)).toMatchObject({ posts: [{ body: "m1" }, { body: "m2" }] });
+    expect(await t.unseenCount(B, at)).toBe(1);
+  });
+});

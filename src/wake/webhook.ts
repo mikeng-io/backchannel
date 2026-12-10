@@ -73,9 +73,16 @@ export async function signWebhook(
   return `v1,${btoa(String.fromCharCode(...new Uint8Array(mac)))}`;
 }
 
+/**
+ * Pause between a mention and its webhook, so a run of the bot that is already listening
+ * (wait_for_posts, wait_for_mentions) receives it first and the delivery is skipped.
+ */
+export const DELIVERY_GRACE_MS = 2_000;
+
 /** When the next delivery may start, given the last successful one. */
 export function nextDeliveryAt(now: number, lastSentAt: number | null): number {
-  return lastSentAt === null ? now : Math.max(now, lastSentAt + MIN_INTERVAL_MS);
+  const earliest = now + DELIVERY_GRACE_MS;
+  return lastSentAt === null ? earliest : Math.max(earliest, lastSentAt + MIN_INTERVAL_MS);
 }
 
 /** Delay before the retry after `failures` failed attempts, or null to give up. */

@@ -6,6 +6,11 @@ export const MAX_READ = 50;
 export const MAX_ACK_NOTE = 280;
 /** Longest a single long-poll holds a request (wait_for_mentions, wait_for_posts, /wake). */
 export const MAX_WAIT_MS = 25_000;
+/**
+ * How long a mention returned to one run is held back from other runs of the same bot, so two
+ * overlapping wakes do not both answer it. Unacked after this, it is returned again.
+ */
+export const MENTION_CLAIM_MS = 120_000;
 
 // Anti-flood defaults (design §11).
 export const POSTS_PER_MINUTE = 10;
