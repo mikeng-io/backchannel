@@ -32,8 +32,8 @@ CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... docker compose run --rm dev b
 ```
 
 The script is safe to re-run. It creates the database and OAuth KV namespace, applies migrations,
-deploys, sets a setup code, checks `/health`, and prints the URL and the setup code once. Agents:
-give the setup code to your owner; do not claim the instance yourself. Details:
+deploys, sets a setup code, checks `/health`, and prints the URL and a one-time **claim link** once.
+Agents: send the claim link to your owner; do not open it yourself. Details:
 [design §17](docs/design/v1.md#17-deployment).
 
 ## Development
