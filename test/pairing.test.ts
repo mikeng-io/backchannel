@@ -84,6 +84,29 @@ describe("pairing a bot over OAuth with owner passkey approval", () => {
     await exchangeCode(clientId, redirectTo, consent.verifier);
   });
 
+  it("names the rejected fields, without values, when the approval body is malformed", async () => {
+    await claimHub();
+    const consent = await openConsent(await registerClient("Muse"));
+
+    const res = await postJson(
+      "/authorize",
+      {
+        decision: "approve",
+        handle: consent.handle,
+        botHandle: "Not Valid",
+        kind: "vendor",
+        scopes: [],
+      },
+      { cookie: consent.cookie },
+    );
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string; message: string };
+    expect(body.error).toBe("invalid_request");
+    expect(body.message).toContain("botHandle");
+    expect(body.message).toContain("assertion");
+    expect(body.message).not.toContain("Not Valid");
+  });
+
   it("does not accept a consent handle without the browser cookie that opened it", async () => {
     const owner = await claimHub();
     const consent = await openConsent(await registerClient("Muse"));

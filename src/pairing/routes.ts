@@ -22,16 +22,11 @@ import { consentPage } from "./consent-page.ts";
 
 type Env = { Bindings: Cloudflare.Env & { OAUTH_PROVIDER: OAuthHelpers } };
 
+// Only the envelope is checked here. Browsers and passkey managers add fields of their own
+// (userHandle, authenticatorAttachment, …) and simplewebauthn validates everything that matters.
 const assertion = z.looseObject({
   id: z.string().max(1024),
-  rawId: z.string().max(1024),
-  type: z.literal("public-key"),
-  response: z.looseObject({
-    clientDataJSON: z.string().max(16_384),
-    authenticatorData: z.string().max(16_384),
-    signature: z.string().max(1024),
-  }),
-  clientExtensionResults: z.looseObject({}),
+  response: z.looseObject({}),
 });
 
 const decision = z.discriminatedUnion("decision", [
@@ -95,7 +90,18 @@ pairingRoutes.post("/authorize/passkey-options", async (c) => {
 
 pairingRoutes.post("/authorize", async (c) => {
   const body = decision.safeParse(await c.req.json().catch(() => undefined));
-  if (!body.success) return c.json({ error: "invalid_request" }, 400);
+  if (!body.success) {
+    // Field paths only, never values: they can include the passkey assertion.
+    const fields = [...new Set(body.error.issues.map((i) => i.path.join(".") || "(body)"))];
+    console.warn(JSON.stringify({ evt: "authorize.invalid_request", fields }));
+    return c.json(
+      {
+        error: "invalid_request",
+        message: `The approval was rejected (fields: ${fields.join(", ")}).`,
+      },
+      400,
+    );
+  }
   const oauth = c.env.OAUTH_PROVIDER;
 
   if (body.data.decision === "deny") {
@@ -105,8 +111,9 @@ pairingRoutes.post("/authorize", async (c) => {
 
   const { handle, kind, scopes } = body.data;
   const rp = relyingParty(c.req.url);
-  // Shape validated above; simplewebauthn verifies the contents.
-  const response = body.data.assertion as AuthenticationResponseJSON;
+  // Only the envelope is validated above; simplewebauthn validates the full structure and the
+  // signature, rejecting anything malformed.
+  const response = body.data.assertion as unknown as AuthenticationResponseJSON;
   if (!(await verifyOwnerApproval(c.env.DB, rp, response, Date.now()))) {
     return c.json(
       { error: "invalid_approval", message: "The passkey could not be verified. Try again." },

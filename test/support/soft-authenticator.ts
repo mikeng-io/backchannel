@@ -147,7 +147,10 @@ export async function newPasskey(rpId: string, origin: string) {
         clientDataJSON: base64url(clientDataJSON),
         authenticatorData: base64url(authData),
         signature: base64url(derSignature(raw)),
+        // Real browsers include these; keep the test shape faithful to PublicKeyCredential.toJSON().
+        userHandle: base64url(encoder.encode("owner")),
       },
+      authenticatorAttachment: "platform",
       clientExtensionResults: {},
     };
   };
