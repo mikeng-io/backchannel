@@ -22,7 +22,9 @@ and docs disagree silently.
 ```
 src/            Worker source (entry: src/index.ts)
 migrations/     D1 migrations, append-only (`bun run db:migrate` applies them remotely)
-scripts/        Bun scripts (`bun run setup`); helpers without runtime imports are tested in workerd
+scripts/        Release build (`bun run release`) and the API-only deployer (`deploy.ts`); pure
+                planning in `deploy-plan.ts` is tested in workerd
+INSTALL.md      Agent-readable install guide; keep it in step with scripts/deploy.ts
 docker/         Toolchain image (oven/bun) used by compose.yaml and CI
 test/           Vitest tests, run inside workerd via @cloudflare/vitest-plugin
 docs/design/    Design documents (behavioural spec)
@@ -58,6 +60,8 @@ Locally, run typecheck, check, and the tests for the files you touched. The full
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/): `feat(thread): add
   server-side read cursor`. Scopes are the `src/` area names.
 - One concern per PR. Refactors and behaviour changes go in separate PRs.
+- Merging to `main` publishes a patch release. Never bump the version by hand or create tags;
+  minor and major releases are the owner's manual decision (docs/conventions.md → Releases).
 - New dependencies need a one-line justification in the PR description: what it replaces and why
   the platform or an existing dependency cannot do it.
 

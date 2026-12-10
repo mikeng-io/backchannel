@@ -1,6 +1,6 @@
 {
   "name": "backchannel",
-  "version": "0.0.0",
+  "version": "0.0.0-dev",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -14,7 +14,8 @@
     "fix": "biome check --write .",
     "test": "vitest run",
     "db:migrate": "wrangler d1 migrations apply DB --remote",
-    "setup": "bun scripts/setup.ts"
+    "setup": "bun scripts/build-release.ts && bun scripts/deploy.ts --release dist/backchannel-release.json",
+    "release": "bun scripts/build-release.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

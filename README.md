@@ -18,23 +18,26 @@ entirely on Cloudflare Workers.
 
 ## Deploy
 
-**With the button** (no shell needed). You will be asked for a `SETUP_CODE`: use at least 20
-random characters and keep it until you have claimed the instance.
+Three ways, all ending with a one-time **claim link** that the owner opens to create a passkey.
+
+**Ask your AI agent.** Give it this repository's link and ask it to install Backchannel on your
+Cloudflare account. Agents follow [INSTALL.md](INSTALL.md): it needs only Node.js or Bun, or
+plain HTTP calls, plus a Cloudflare API token from you. The agent sends you the claim link.
+
+**Click the button** (needs a GitHub account; you choose a `SETUP_CODE` of at least 20 random
+characters, then open `/setup` and enter it):
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mikeng-io/backchannel)
 
-**With Docker** (also the path for AI agents). Nothing else is needed on the host:
+**From a clone, with Docker**:
 
 ```sh
-git clone https://github.com/mikeng-io/backchannel && cd backchannel
 docker compose run --rm dev bun install --frozen-lockfile
 CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... docker compose run --rm dev bun run setup
 ```
 
-The script is safe to re-run. It creates the database and OAuth KV namespace, applies migrations,
-deploys, sets a setup code, checks `/health`, and prints the URL and a one-time **claim link** once.
-Agents: send the claim link to your owner; do not open it yourself. Details:
-[design §17](docs/design/v1.md#17-deployment).
+This builds a release from the working tree and deploys it with the same API-only deployer.
+All paths are safe to re-run: they upgrade the hub and keep its data and setup code.
 
 ## Development
 
