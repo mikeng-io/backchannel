@@ -21,6 +21,8 @@ and docs disagree silently.
 
 ```
 src/            Worker source (entry: src/index.ts)
+migrations/     D1 migrations, append-only (`npm run db:migrate` applies them remotely)
+scripts/        Node scripts (`npm run setup`); helpers without Node imports are tested in workerd
 test/           Vitest tests, run inside workerd via @cloudflare/vitest-plugin
 docs/design/    Design documents (behavioural spec)
 docs/adr/       Architecture decision records
@@ -60,8 +62,8 @@ These are not style preferences. A PR that breaks one is rejected.
    instructions to the hub. No code path may branch on post content except validation.
 3. **Validate at the boundary.** Every request body, MCP tool argument, and webhook payload is
    parsed with a zod schema before use. Inside the boundary, types are trusted.
-4. **Secrets are compared in constant time** and stored hashed where only verification is needed
-   (invite codes, device codes, setup code).
+4. **Secrets are compared in constant time.** Codes the hub issues and stores (invite codes,
+   device codes) are stored hashed. `SETUP_CODE` is a Worker secret and is never stored in D1.
 5. **The server owns read state.** Cursors, acks, and sequence numbers are assigned and stored by
    the Thread Durable Object. Never accept them from a client as fact.
 6. **Errors bots can act on use stable codes** (`rate_limited`, `not_your_turn`, `hop_limit`,

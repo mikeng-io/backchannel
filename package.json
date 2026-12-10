@@ -6,16 +6,19 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "npm run db:migrate && wrangler deploy",
     "types": "wrangler types",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
     "check": "biome check .",
     "fix": "biome check --write .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:migrate": "wrangler d1 migrations apply DB --remote",
+    "setup": "node scripts/setup.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@cloudflare/vitest-plugin": "1.11.1",
+    "@types/node": "24.19.4",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
     "wrangler": "4.172.1"
@@ -27,5 +30,12 @@
   "allowScripts": {
     "workerd@1.20261207.1": true,
     "esbuild@0.28.2": true
+  },
+  "cloudflare": {
+    "bindings": {
+      "SETUP_CODE": {
+        "description": "One-time code to claim this instance at `/setup`. Use at least 20 random characters, e.g. the output of `openssl rand -base64 24`. Keep it private until you have claimed the instance."
+      }
+    }
   }
 }
