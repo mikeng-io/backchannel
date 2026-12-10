@@ -2,6 +2,7 @@ import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { Hono } from "hono";
 import { z } from "zod";
 import { htmlHeaders } from "../html/page.tsx";
+import { audit } from "../observability/audit.ts";
 import { logEvent } from "../observability/log.ts";
 import {
   consumeRetireRequest,
@@ -50,6 +51,7 @@ retireRoutes.post("/retire", async (c) => {
   const assertion = parsed.data.assertion as unknown as AuthenticationResponseJSON;
   if (!(await verifyOwnerApproval(c.env.DB, relyingParty(c.req.url), assertion, now))) {
     logEvent("warn", "retire.rejected", { code: "invalid_approval" });
+    await audit(c.env.DB, "retire.rejected", { code: "invalid_approval" }, now);
     return c.json(
       { error: "invalid_approval", message: "The passkey could not be verified. Try again." },
       401,
@@ -64,10 +66,8 @@ retireRoutes.post("/retire", async (c) => {
     );
   }
   await retireAddress(c.env, request.address, now);
-  logEvent("info", "bot.retired", {
-    bot: request.address,
-    by: "owner",
-    requestedBy: request.requestedBy,
-  });
+  const retired = { bot: request.address, by: "owner", requestedBy: request.requestedBy };
+  logEvent("info", "bot.retired", retired);
+  await audit(c.env.DB, "bot.retired", retired);
   return c.json({ retired: request.address });
 });

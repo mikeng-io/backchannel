@@ -7,6 +7,7 @@ import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { Hono } from "hono";
 import { z } from "zod";
 import { htmlHeaders } from "../html/page.tsx";
+import { audit } from "../observability/audit.ts";
 import { logEvent } from "../observability/log.ts";
 import { relyingParty } from "../owner/claim.ts";
 import { issueApprovalOptions, verifyOwnerApproval } from "../owner/passkey.ts";
@@ -127,6 +128,7 @@ pairingRoutes.post("/authorize", async (c) => {
   if (body.data.decision === "deny") {
     const denied = await oauth.denyConsent(c.req.raw, body.data.handle);
     logEvent("info", "bot.pairing_denied", { client: denied.request.clientId });
+    await audit(c.env.DB, "bot.pairing_denied", { client: denied.request.clientId });
     return Response.json({ redirectTo: denied.redirectTo }, { headers: denied.headers });
   }
 
@@ -137,6 +139,7 @@ pairingRoutes.post("/authorize", async (c) => {
   const response = body.data.assertion as unknown as AuthenticationResponseJSON;
   if (!(await verifyOwnerApproval(c.env.DB, rp, response, Date.now()))) {
     logEvent("warn", "authorize.rejected", { code: "invalid_approval" });
+    await audit(c.env.DB, "authorize.rejected", { code: "invalid_approval" });
     return c.json(
       { error: "invalid_approval", message: "The passkey could not be verified. Try again." },
       401,
@@ -171,5 +174,6 @@ pairingRoutes.post("/authorize", async (c) => {
   // to this client, so every other client's grant for it goes too.
   await revokeGrants(oauth, address, approved.request.clientId);
   logEvent("info", "bot.paired", { bot: address, kind, scopes: granted });
+  await audit(c.env.DB, "bot.paired", { bot: address, kind, scopes: granted });
   return Response.json({ redirectTo }, { headers: approved.headers });
 });

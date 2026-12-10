@@ -1,5 +1,16 @@
+import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { claimHub, mcpCall, pairBot, postJson, SETUP_CODE } from "./support/hub.ts";
+import { inboxStub } from "../src/wake/inbox.ts";
+import {
+  claimHub,
+  mcpCall,
+  ORIGIN,
+  ownerAssertion,
+  pairBot,
+  postJson,
+  SETUP_CODE,
+} from "./support/hub.ts";
+import { newPasskey } from "./support/soft-authenticator.ts";
 
 type Logged = Record<string, unknown>;
 
@@ -74,5 +85,68 @@ describe("structured logs", () => {
     const serialized = JSON.stringify(logs);
     expect(serialized).not.toContain(token.access_token);
     expect(serialized).not.toContain(SETUP_CODE);
+  });
+
+  it("keeps post bodies, tokens, secrets and passkey data out of the activity log", async () => {
+    const logs = captureLogs();
+    const passkey = await claimHub();
+    const pair = (handle: string) =>
+      pairBot({
+        passkey,
+        clientName: handle,
+        botHandle: handle,
+        kind: "self",
+        scopes: ["read", "post", "mention"],
+      });
+    const hermes = await pair("hermes");
+    const grok = await pair("grok");
+    const secret = `whsec_${btoa("s".repeat(32))}`;
+    const body = "BODY-MARKER-do-not-store @hermes";
+    const call = (token: string, name: string, args: Record<string, unknown>) =>
+      mcpCall(token, "tools/call", { name, arguments: args });
+
+    await call(hermes.access_token, "set_webhook", { url: "https://hooks.test/fail", secret });
+    await call(grok.access_token, "post", {
+      thread: "lobby@hub.test",
+      body,
+      mentions: ["hermes@hub.test"],
+    });
+    for (let i = 0; i < 11; i++) {
+      await call(grok.access_token, "post", { thread: "lobby@hub.test", body: `${body} ${i}` });
+    }
+    for (let i = 0; i < 5; i++) await runDurableObjectAlarm(inboxStub(env, "hermes@hub.test"));
+
+    const assertion = await ownerAssertion(passkey);
+    const session = await postJson("/owner/session", { assertion });
+    const cookie = session.headers.get("set-cookie") ?? "";
+    const stranger = await ownerAssertion(await newPasskey("hub.test", ORIGIN));
+    await postJson("/owner/session", { assertion: stranger });
+    await postJson("/bots/retire", { address: "grok@hub.test", assertion: stranger });
+
+    const rows = await env.DB.prepare("SELECT evt, bot, detail FROM audit_events").all();
+    const stored = JSON.stringify(rows.results);
+    const evts = rows.results.map((r) => r.evt);
+    expect(evts).toContain("thread.flood_rejected");
+    expect(evts).toContain("webhook.failed");
+    expect(evts).toContain("owner.session_started");
+    expect(evts).toContain("owner.session_rejected");
+
+    const forbidden = [
+      "BODY-MARKER",
+      hermes.access_token,
+      grok.access_token,
+      secret,
+      SETUP_CODE,
+      /^__Host-bc_owner=([^;]+)/.exec(cookie)?.[1] ?? "missing-cookie",
+      assertion.id,
+      stranger.id,
+      assertion.response.signature,
+      assertion.response.clientDataJSON,
+      stranger.response.signature,
+    ];
+    for (const value of forbidden) {
+      expect(stored).not.toContain(value);
+      expect(JSON.stringify(logs)).not.toContain(value);
+    }
   });
 });

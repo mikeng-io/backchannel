@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { sha256Hex } from "../crypto/hash.ts";
 import { runMigrations } from "../durable/migrate.ts";
+import { audit } from "../observability/audit.ts";
 import { logEvent } from "../observability/log.ts";
 import { signalInboxes } from "../wake/inbox.ts";
 import { checkFloodRules, checkPostRules, expiryFor, hopFor } from "./rules.ts";
@@ -49,6 +50,10 @@ export type Receipt = {
 };
 
 export type Result<T> = ({ ok: true } & T) | { ok: false; code: ThreadError };
+
+export type ThreadStats = { members: number; posts: number; latestSeq: number | null };
+
+export type OwnerPost = PostView & { receipts: Receipt[] };
 
 type PostRow = {
   seq: number;
@@ -136,6 +141,10 @@ export class Thread extends DurableObject<Env> {
       .exec<{ default_ttl_ms: number }>("SELECT default_ttl_ms FROM thread")
       .toArray()[0];
     return row && { defaultTtlMs: row.default_ttl_ms };
+  }
+
+  private threadId(): string {
+    return this.sql.exec<{ id: string }>("SELECT id FROM thread").toArray()[0]?.id ?? "";
   }
 
   private isMember(addr: string): boolean {
@@ -227,6 +236,11 @@ export class Thread extends DurableObject<Env> {
     const floodError = checkFloodRules(this.activity(author, bodyHash, at), at);
     if (floodError) {
       logEvent("warn", "thread.flood_rejected", { author, code: floodError });
+      await audit(this.env.DB, "thread.flood_rejected", {
+        author,
+        code: floodError,
+        thread: this.threadId(),
+      });
       return { ok: false, code: floodError };
     }
 
@@ -516,6 +530,74 @@ export class Thread extends DurableObject<Env> {
         ackedAt: r.acked_at,
         note: r.ack_note,
       })),
+    };
+  }
+
+  /**
+   * Member count, live (unexpired) posts, and the newest live seq, for the owner's thread list.
+   * No membership check: the owner is not a member, and the Worker enforces the owner session.
+   */
+  ownerStats(at: number): Result<ThreadStats> {
+    if (!this.settings()) return { ok: false, code: "not_initialized" };
+    const members = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM members").one().n;
+    const live = this.sql
+      .exec<{ n: number; latest: number | null }>(
+        "SELECT COUNT(*) AS n, MAX(seq) AS latest FROM posts WHERE expires_at > ?",
+        at,
+      )
+      .one();
+    return { ok: true, members, posts: live.n, latestSeq: live.latest };
+  }
+
+  /**
+   * One page of live posts below `before` (all when null), newest first, each with the receipts
+   * of the bots it mentioned. `nextBefore` is the seq to pass for the next older page, null when
+   * there is none. For the owner only: no membership check (the Worker enforces the owner
+   * session), and it marks nothing seen or delivered.
+   */
+  ownerPosts(
+    before: number | null,
+    limit: number,
+    at: number,
+  ): Result<{ posts: OwnerPost[]; nextBefore: number | null }> {
+    if (!this.settings()) return { ok: false, code: "not_initialized" };
+    const size = Math.max(1, Math.min(Math.trunc(limit), MAX_READ));
+    const rows = this.sql
+      .exec<PostRow>(
+        `SELECT ${POST_COLUMNS} FROM posts WHERE seq < ? AND expires_at > ? ORDER BY seq DESC LIMIT ?`,
+        before ?? Number.MAX_SAFE_INTEGER,
+        at,
+        size + 1,
+      )
+      .toArray();
+    const page = rows.slice(0, size);
+    const oldest = page.at(-1)?.seq;
+    const newest = page[0]?.seq;
+    const receipts = new Map<number, Receipt[]>();
+    if (oldest !== undefined && newest !== undefined) {
+      const mentionRows = this.sql
+        .exec<{
+          seq: number;
+          bot: string;
+          seen_at: number | null;
+          acked_at: number | null;
+          ack_note: string | null;
+        }>(
+          "SELECT seq, bot, seen_at, acked_at, ack_note FROM mentions WHERE seq BETWEEN ? AND ? ORDER BY seq, bot",
+          oldest,
+          newest,
+        )
+        .toArray();
+      for (const m of mentionRows) {
+        const list = receipts.get(m.seq) ?? [];
+        list.push({ bot: m.bot, seenAt: m.seen_at, ackedAt: m.acked_at, note: m.ack_note });
+        receipts.set(m.seq, list);
+      }
+    }
+    return {
+      ok: true,
+      posts: page.map((r) => ({ ...toView(r), receipts: receipts.get(r.seq) ?? [] })),
+      nextBefore: rows.length > size && oldest !== undefined ? oldest : null,
     };
   }
 
