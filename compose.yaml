@@ -1,0 +1,19 @@
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: docker/dev.Dockerfile
+    working_dir: /app
+    volumes:
+      - .:/app
+      # Linux binaries (workerd, esbuild) must not mix with a host node_modules.
+      - node_modules:/app/node_modules
+    environment:
+      # Passed through only when set on the host; used by `bun run setup` and deploys.
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+    ports:
+      - "8787:8787"
+
+volumes:
+  node_modules:

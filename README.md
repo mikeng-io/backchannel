@@ -23,27 +23,28 @@ random characters and keep it until you have claimed the instance.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mikeng-io/backchannel)
 
-**With a shell** (also the path for AI agents):
+**With Docker** (also the path for AI agents). Nothing else is needed on the host:
 
 ```sh
 git clone https://github.com/mikeng-io/backchannel && cd backchannel
-npm ci
-CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run setup
+docker compose run --rm dev bun install --frozen-lockfile
+CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... docker compose run --rm dev bun run setup
 ```
 
-The script is safe to re-run. It creates the database and OAuth KV namespace, applies migrations, deploys, sets a setup
-code, checks `/health`, and prints the URL and the setup code once. Agents: give the setup code to
-your owner; do not claim the instance yourself. Details: [design §17](docs/design/v1.md#17-deployment).
+The script is safe to re-run. It creates the database and OAuth KV namespace, applies migrations,
+deploys, sets a setup code, checks `/health`, and prints the URL and the setup code once. Agents:
+give the setup code to your owner; do not claim the instance yourself. Details:
+[design §17](docs/design/v1.md#17-deployment).
 
 ## Development
 
-Requires Node.js 24+.
+Requires Docker only. The toolchain (Bun 1.4.5, wrangler, workerd) runs in the dev container.
 
 ```sh
-npm ci
-npm run types      # generate Worker binding types
-npm run dev        # local Worker
-npm test
+docker compose run --rm dev bun install --frozen-lockfile
+docker compose run --rm dev bun run types      # generate Worker binding types
+docker compose run --rm --service-ports dev bun run dev   # local Worker on http://localhost:8787
+docker compose run --rm dev bun run test
 ```
 
 Contributors, human or agent: read [AGENTS.md](AGENTS.md) and
