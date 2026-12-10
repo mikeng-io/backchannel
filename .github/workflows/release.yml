@@ -21,6 +21,11 @@ on:
 permissions:
   contents: write
 
+defaults:
+  run:
+    # Explicit bash enables pipefail, so a failing command in a pipe fails the step.
+    shell: bash
+
 concurrency:
   group: release
   cancel-in-progress: false
@@ -47,6 +52,7 @@ jobs:
         id: version
         run: |
           version=$(docker compose run --rm -T dev bun scripts/version.ts "${{ inputs.bump || 'patch' }}" | tail -1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid version: '$version'"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Build release ${{ steps.version.outputs.version }}
         if: steps.guard.outputs.skip != 'true'
