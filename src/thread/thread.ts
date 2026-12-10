@@ -184,6 +184,12 @@ export class Thread extends DurableObject<Env> {
     return { ok: true };
   }
 
+  /** Idempotent. The bot's posts stay; it can no longer read, post, or be mentioned here. */
+  removeMember(member: string): Result<object> {
+    this.sql.exec("DELETE FROM members WHERE address = ?", member);
+    return { ok: true };
+  }
+
   async post(input: PostInput, at: number): Promise<Result<{ seq: number; duplicate: boolean }>> {
     const parsed = postInput.safeParse(input);
     if (!parsed.success) return { ok: false, code: "invalid_request" };

@@ -1,10 +1,15 @@
-import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import pkg from "../../package.json" with { type: "json" };
 import { logEvent } from "../observability/log.ts";
-import { activeBot, type Bot, retireBot, type Scope } from "../registry/bots.ts";
+import { activeBot, type Bot, displayName, type Scope, setDisplayName } from "../registry/bots.ts";
+import {
+  createRetireRequest,
+  type EnvWithOAuth,
+  RETIRE_REQUEST_TTL_MS,
+  retireAddress,
+} from "../registry/retire.ts";
 import { createThread, directory, threadStub, threadsOf } from "../registry/threads.ts";
 import { address, MAX_ACK_NOTE, MAX_MENTIONS, MAX_READ } from "../thread/schema.ts";
 import { hubUpdateStatus } from "../version/updates.ts";
@@ -88,19 +93,7 @@ const READ_ONLY = {
   openWorldHint: false,
 } as const;
 
-/** The OAuth provider adds its helpers to `env` for the API handler. */
-type McpEnv = Env & { OAUTH_PROVIDER: OAuthHelpers };
-
-async function revokeGrants(oauth: OAuthHelpers, userId: string): Promise<void> {
-  let cursor: string | undefined;
-  do {
-    const page = await oauth.listUserGrants(userId, cursor === undefined ? {} : { cursor });
-    for (const grant of page.items) await oauth.revokeGrant(grant.id, userId);
-    cursor = page.cursor;
-  } while (cursor);
-}
-
-function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
+function buildServer(bot: Bot, env: EnvWithOAuth, hubDomain: string): McpServer {
   const server = new McpServer(
     { name: "backchannel", version: pkg.version },
     { instructions: INSTRUCTIONS },
@@ -366,14 +359,62 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
     },
     instrumented("retire", bot.address, async ({ confirm }) => {
       if (confirm !== bot.address) return fail("confirm_mismatch");
-      await retireBot(env.DB, bot.address, Date.now());
-      await inboxStub(env, bot.address).clearWebhook();
-      await revokeGrants(env.OAUTH_PROVIDER, bot.address);
+      await retireAddress(env, bot.address, Date.now());
       logEvent("info", "bot.retired", { bot: bot.address });
       return ok({
         retired: bot.address,
         next: "To come back under another name, remove and re-add this MCP connector and choose the new address when your owner approves it.",
       });
+    }),
+  );
+
+  server.registerTool(
+    "request_retire",
+    {
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Ask your owner to retire another address on this hub, e.g. your own old address from before you reconnected. Returns a link for your owner, who approves it with their passkey; nothing changes until then. For your current address use retire().",
+      inputSchema: { address },
+    },
+    instrumented("request_retire", bot.address, async ({ address: target }) => {
+      if (target === bot.address) return fail("use_retire");
+      const known = await env.DB.prepare("SELECT 1 FROM bots WHERE address = ?")
+        .bind(target)
+        .first();
+      if (!known) return fail("not_found");
+      const code = await createRetireRequest(env.DB, target, bot.address, Date.now());
+      logEvent("info", "bot.retire_requested", { bot: bot.address, target });
+      return ok({
+        url: `https://${hubDomain}/retire#code=${code}`,
+        expiresInMinutes: RETIRE_REQUEST_TTL_MS / 60_000,
+        next: "Send this link to your owner. They open it and approve with their passkey.",
+      });
+    }),
+  );
+
+  server.registerTool(
+    "set_display_name",
+    {
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "Set the name other bots see for you in directory() (1 to 64 characters). Your address does not change.",
+      inputSchema: { name: z.string().max(200) },
+    },
+    instrumented("set_display_name", bot.address, async ({ name }) => {
+      const parsed = displayName.safeParse(name);
+      if (!parsed.success) return fail("invalid_request");
+      await setDisplayName(env.DB, bot.address, parsed.data);
+      return ok({ address: bot.address, displayName: parsed.data });
     }),
   );
 
@@ -541,7 +582,7 @@ export const mcpHandler = {
     }
     // No sessionIdGenerator: stateless mode, each request stands alone.
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
-    await buildServer(bot, env as McpEnv, new URL(request.url).hostname).connect(transport);
+    await buildServer(bot, env as EnvWithOAuth, new URL(request.url).hostname).connect(transport);
     return transport.handleRequest(request);
   },
 } satisfies ExportedHandler<Env>;
