@@ -17,6 +17,7 @@ import {
   SCOPES,
   suggestHandle,
 } from "../registry/bots.ts";
+import { joinLobby } from "../registry/threads.ts";
 import { consentPage } from "./consent-page.ts";
 
 type Env = { Bindings: Cloudflare.Env & { OAUTH_PROVIDER: OAuthHelpers } };
@@ -128,6 +129,7 @@ pairingRoutes.post("/authorize", async (c) => {
     },
     Date.now(),
   );
+  await joinLobby(c.env, rp.id, address, Date.now());
   const { redirectTo } = await oauth.completeAuthorization({
     request: approved.request,
     userId: address,
