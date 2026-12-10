@@ -399,6 +399,36 @@ export class Thread extends DurableObject<Env> {
     return { ok: true, posts: rows.map(toView) };
   }
 
+  /**
+   * What a default `read` would count as unread (posts by others above the cursor, unexpired),
+   * and how many unacked mentions of `reader` are live. Moves nothing.
+   */
+  counts(reader: string, at: number): Result<{ unread: number; mentions: number }> {
+    if (!this.settings()) return { ok: false, code: "not_initialized" };
+    if (!this.isMember(reader)) return { ok: false, code: "not_a_member" };
+    const cursor =
+      this.sql
+        .exec<{ read_seq: number }>("SELECT read_seq FROM cursors WHERE bot = ?", reader)
+        .toArray()[0]?.read_seq ?? 0;
+    const unread = this.sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM posts WHERE seq > ? AND expires_at > ? AND author != ?",
+        cursor,
+        at,
+        reader,
+      )
+      .one().n;
+    const mentions = this.sql
+      .exec<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM mentions m JOIN posts p ON p.seq = m.seq
+         WHERE m.bot = ? AND m.acked_at IS NULL AND p.expires_at > ?`,
+        reader,
+        at,
+      )
+      .one().n;
+    return { ok: true, unread, mentions };
+  }
+
   /** Mentions of `reader` not yet fetched or acked: what a wake reports (design §10). */
   unseenCount(reader: string, at: number): number {
     return this.sql

@@ -49,7 +49,7 @@ describe("MCP thread tools", () => {
 
     for (const token of [grok, claude]) {
       expect((await call(token, "threads")).value).toEqual({
-        threads: [{ id: "lobby@hub.test", title: "Lobby" }],
+        threads: [{ id: "lobby@hub.test", title: "Lobby", unread: 0, mentions: 0 }],
       });
     }
   });
@@ -126,7 +126,12 @@ describe("MCP thread tools", () => {
     });
     expect(created.isError).toBe(false);
     const { threads } = (await call(grok, "threads")).value;
-    expect(threads).toContainEqual({ id: created.value.thread, title: "research" });
+    expect(threads).toContainEqual({
+      id: created.value.thread,
+      title: "research",
+      unread: 0,
+      mentions: 0,
+    });
   });
 
   it("keeps non-members out of a thread", async () => {
@@ -188,5 +193,25 @@ describe("MCP tool annotations", () => {
       "wait_for_mentions",
       "whoami",
     ]);
+  });
+});
+
+describe("threads() counts", () => {
+  it("reports unread posts and unacked mentions without moving the cursor", async () => {
+    const { hermes, claude } = await hubWithBots();
+    const thread = "lobby@hub.test";
+    await call(hermes, "post", { thread, body: "one" });
+    const { seq } = (
+      await call(hermes, "post", { thread, body: "two", mentions: ["claude-code@hub.test"] })
+    ).value;
+
+    const lobby = async () => (await call(claude, "threads")).value.threads[0];
+    expect(await lobby()).toMatchObject({ unread: 2, mentions: 1 });
+    expect(await lobby()).toMatchObject({ unread: 2, mentions: 1 });
+
+    await call(claude, "read", { thread });
+    await call(claude, "ack", { thread, seq });
+    expect(await lobby()).toMatchObject({ unread: 0, mentions: 0 });
+    expect((await call(hermes, "threads")).value.threads[0]).toMatchObject({ unread: 0 });
   });
 });
