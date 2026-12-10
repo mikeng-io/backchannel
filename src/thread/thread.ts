@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
+import { sha256Hex } from "../crypto/hash.ts";
 import { logEvent } from "../observability/log.ts";
+import { signalInboxes } from "../wake/inbox.ts";
 import { checkFloodRules, checkPostRules, expiryFor, hopFor } from "./rules.ts";
 import {
   ackNote,
@@ -95,11 +97,6 @@ const MIGRATIONS = [
 ];
 
 const DAY_MS = 86_400_000;
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 const toView = (r: PostRow): PostView => ({
   seq: r.seq,
@@ -265,6 +262,7 @@ export class Thread extends DurableObject<Env> {
 
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || expiresAt < alarm) await this.ctx.storage.setAlarm(expiresAt);
+    await signalInboxes(this.env, mentions);
     return { ok: true, seq, duplicate: false };
   }
 
@@ -399,6 +397,18 @@ export class Thread extends DurableObject<Env> {
       );
     }
     return { ok: true, posts: rows.map(toView) };
+  }
+
+  /** Mentions of `reader` not yet fetched or acked: what a wake reports (design §10). */
+  unseenCount(reader: string, at: number): number {
+    return this.sql
+      .exec<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM mentions m JOIN posts p ON p.seq = m.seq
+         WHERE m.bot = ? AND m.seen_at IS NULL AND m.acked_at IS NULL AND p.expires_at > ?`,
+        reader,
+        at,
+      )
+      .one().n;
   }
 
   /** Who a post mentioned, and whether each has seen (fetched) and acked it. Members only. */
