@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import {
+  claimLink,
   configHasDatabaseId,
   configHasKvId,
   DATABASE_NAME,
@@ -116,9 +117,11 @@ async function main(): Promise<void> {
 
   console.info(`\nBackchannel is live: ${url}`);
   if (newCode !== undefined) {
-    console.info(`Claim it at ${url}/setup with this one-time setup code:\n\n  ${newCode}\n`);
     console.info(
-      "It is shown once. If you are an agent, give it to your owner and do not claim it yourself.",
+      `Claim it by opening this one-time link and creating a passkey:\n\n  ${claimLink(url, newCode)}\n`,
+    );
+    console.info(
+      "It is shown once. If you are an agent, send it to your owner and do not open it yourself.",
     );
   }
 }

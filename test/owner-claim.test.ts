@@ -39,7 +39,10 @@ describe("GET /setup", () => {
     const csp = res.headers.get("content-security-policy") ?? "";
     const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
     expect(nonce).toBeDefined();
-    expect(await res.text()).toContain(`<script nonce="${nonce}">`);
+    const html = await res.text();
+    expect(html).toContain(`<script nonce="${nonce}">`);
+    // Claim links put the code in the fragment; the page reads it client-side.
+    expect(html).toContain('get("claim")');
   });
 
   it("returns 410 once claimed", async () => {

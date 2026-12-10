@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  claimLink,
   configHasDatabaseId,
   configHasKvId,
   findDatabaseId,
@@ -72,5 +73,13 @@ describe("setup steps", () => {
     ]);
 
     expect(findKvId(list, "backchannel-oauth")).toBe("b");
+  });
+
+  it("builds a claim link that carries the code only in the fragment", () => {
+    const link = claimLink("https://hub.example.workers.dev", "abc_DEF-123");
+
+    expect(link).toBe("https://hub.example.workers.dev/setup#claim=abc_DEF-123");
+    expect(new URL(link).pathname).toBe("/setup");
+    expect(new URL(link).search).toBe("");
   });
 });

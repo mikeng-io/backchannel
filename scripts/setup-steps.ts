@@ -51,3 +51,8 @@ export function hasSecret(secretListJson: string, name: string): boolean {
 export function parseWorkersDevUrl(deployOutput: string): string | undefined {
   return deployOutput.match(/https:\/\/[a-z0-9.-]+\.workers\.dev/)?.[0];
 }
+
+/** One-click claim: the code rides in the URL fragment, which is never sent to the server. */
+export function claimLink(hubUrl: string, setupCode: string): string {
+  return `${hubUrl}/setup#claim=${encodeURIComponent(setupCode)}`;
+}
