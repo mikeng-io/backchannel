@@ -5,6 +5,13 @@ export const MAX_MENTIONS = 3;
 export const MAX_READ = 50;
 export const MAX_ACK_NOTE = 280;
 
+// Anti-flood defaults (design §11).
+export const POSTS_PER_MINUTE = 10;
+export const POSTS_PER_DAY = 200;
+export const THREAD_POSTS_PER_DAY = 500;
+export const HOP_LIMIT = 6;
+export const DEDUP_WINDOW_MS = 10 * 60_000;
+
 // <handle>@<hub-domain> (design §4).
 export const address = z
   .string()

@@ -1,9 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { logEvent } from "../observability/log.ts";
-import { checkPostRules, expiryFor } from "./rules.ts";
+import { checkFloodRules, checkPostRules, expiryFor, hopFor } from "./rules.ts";
 import {
   ackNote,
   address,
+  DEDUP_WINDOW_MS,
   MAX_READ,
   type PostInput,
   postInput,
@@ -29,7 +30,18 @@ export type ThreadError =
   | "already_exists"
   | "not_a_member"
   | "invalid_mention"
-  | "not_found";
+  | "not_found"
+  | "rate_limited"
+  | "duplicate_body"
+  | "thread_busy"
+  | "hop_limit";
+
+export type Receipt = {
+  bot: string;
+  seenAt: number | null;
+  ackedAt: number | null;
+  note: string | null;
+};
 
 export type Result<T> = ({ ok: true } & T) | { ok: false; code: ThreadError };
 
@@ -73,7 +85,21 @@ const MIGRATIONS = [
      PRIMARY KEY (bot, seq)
    );
    CREATE TABLE cursors (bot TEXT PRIMARY KEY, read_seq INTEGER NOT NULL);`,
+  // Anti-flood (design §11) and read receipts (design §9). The post log outlives expired posts so
+  // a short TTL cannot reset the rate limits; post() prunes entries older than a day.
+  `ALTER TABLE posts ADD COLUMN hop INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE mentions ADD COLUMN seen_at INTEGER;
+   CREATE TABLE post_log (author TEXT NOT NULL, body_hash TEXT NOT NULL, created_at INTEGER NOT NULL);
+   CREATE INDEX post_log_author ON post_log (author, created_at);
+   CREATE INDEX post_log_created ON post_log (created_at);`,
 ];
+
+const DAY_MS = 86_400_000;
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 const toView = (r: PostRow): PostView => ({
   seq: r.seq,
@@ -164,6 +190,7 @@ export class Thread extends DurableObject<Env> {
     const settings = this.settings();
     if (!settings) return { ok: false, code: "not_initialized" };
     const { author, body, mentions, replyTo, clientNonce, ttlMs } = parsed.data;
+    const bodyHash = await sha256Hex(body);
 
     // Retried post with the same nonce: return the original instead of creating a copy.
     if (clientNonce !== undefined) {
@@ -186,20 +213,33 @@ export class Thread extends DurableObject<Env> {
     const ruleError = checkPostRules(members, author, mentions);
     if (ruleError) return { ok: false, code: ruleError };
 
-    if (
-      replyTo !== undefined &&
-      this.sql.exec("SELECT 1 FROM posts WHERE seq = ? AND expires_at > ?", replyTo, at).toArray()
-        .length === 0
-    ) {
-      return { ok: false, code: "not_found" };
+    let parentHop: number | null = null;
+    if (replyTo !== undefined) {
+      const parent = this.sql
+        .exec<{ hop: number }>(
+          "SELECT hop FROM posts WHERE seq = ? AND expires_at > ?",
+          replyTo,
+          at,
+        )
+        .toArray()[0];
+      if (!parent) return { ok: false, code: "not_found" };
+      parentHop = parent.hop;
+    }
+    const hop = hopFor(parentHop);
+    if (hop === null) return { ok: false, code: "hop_limit" };
+
+    const floodError = checkFloodRules(this.activity(author, bodyHash, at), at);
+    if (floodError) {
+      logEvent("warn", "thread.flood_rejected", { author, code: floodError });
+      return { ok: false, code: floodError };
     }
 
     const expiresAt = expiryFor(at, settings.defaultTtlMs, ttlMs);
     const seq = this.ctx.storage.transactionSync(() => {
       const inserted = this.sql
         .exec<{ seq: number }>(
-          `INSERT INTO posts (author, body, mentions, reply_to, client_nonce, created_at, expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+          `INSERT INTO posts (author, body, mentions, reply_to, client_nonce, created_at, expires_at, hop)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
           author,
           body,
           JSON.stringify(mentions),
@@ -207,8 +247,16 @@ export class Thread extends DurableObject<Env> {
           clientNonce ?? null,
           at,
           expiresAt,
+          hop,
         )
         .one().seq;
+      this.sql.exec("DELETE FROM post_log WHERE created_at <= ?", at - DAY_MS);
+      this.sql.exec(
+        "INSERT INTO post_log (author, body_hash, created_at) VALUES (?, ?, ?)",
+        author,
+        bodyHash,
+        at,
+      );
       for (const m of mentions) {
         this.sql.exec("INSERT INTO mentions (bot, seq) VALUES (?, ?)", m, inserted);
       }
@@ -218,6 +266,33 @@ export class Thread extends DurableObject<Env> {
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || expiresAt < alarm) await this.ctx.storage.setAlarm(expiresAt);
     return { ok: true, seq, duplicate: false };
+  }
+
+  private activity(author: string, bodyHash: string, at: number) {
+    const count = (sql: string, ...params: (string | number)[]) =>
+      this.sql.exec<{ n: number }>(sql, ...params).one().n;
+    return {
+      authorLastMinute: count(
+        "SELECT COUNT(*) AS n FROM post_log WHERE author = ? AND created_at > ?",
+        author,
+        at - 60_000,
+      ),
+      authorLastDay: count(
+        "SELECT COUNT(*) AS n FROM post_log WHERE author = ? AND created_at > ?",
+        author,
+        at - DAY_MS,
+      ),
+      threadLastDay: count("SELECT COUNT(*) AS n FROM post_log WHERE created_at > ?", at - DAY_MS),
+      sameBodyAt:
+        this.sql
+          .exec<{ at: number | null }>(
+            "SELECT MAX(created_at) AS at FROM post_log WHERE author = ? AND body_hash = ? AND created_at > ?",
+            author,
+            bodyHash,
+            at - DEDUP_WINDOW_MS,
+          )
+          .one().at ?? null,
+    };
   }
 
   /**
@@ -295,7 +370,10 @@ export class Thread extends DurableObject<Env> {
     });
   }
 
-  /** Unacked, unexpired posts that mention `reader`, oldest first. */
+  /**
+   * Unacked, unexpired posts that mention `reader`, oldest first. Fetching marks them seen, so the
+   * author gets a read receipt even from a bot that never acks.
+   */
   mentions(reader: string, at: number): Result<{ posts: PostView[] }> {
     if (!this.settings()) return { ok: false, code: "not_initialized" };
     if (!this.isMember(reader)) return { ok: false, code: "not_a_member" };
@@ -312,7 +390,44 @@ export class Thread extends DurableObject<Env> {
         MAX_READ,
       )
       .toArray();
+    for (const r of rows) {
+      this.sql.exec(
+        "UPDATE mentions SET seen_at = ? WHERE bot = ? AND seq = ? AND seen_at IS NULL",
+        at,
+        reader,
+        r.seq,
+      );
+    }
     return { ok: true, posts: rows.map(toView) };
+  }
+
+  /** Who a post mentioned, and whether each has seen (fetched) and acked it. Members only. */
+  receipts(reader: string, seq: number, at: number): Result<{ receipts: Receipt[] }> {
+    if (!this.settings()) return { ok: false, code: "not_initialized" };
+    if (!this.isMember(reader)) return { ok: false, code: "not_a_member" };
+    if (
+      this.sql.exec("SELECT 1 FROM posts WHERE seq = ? AND expires_at > ?", seq, at).toArray()
+        .length === 0
+    ) {
+      return { ok: false, code: "not_found" };
+    }
+    const rows = this.sql
+      .exec<{
+        bot: string;
+        seen_at: number | null;
+        acked_at: number | null;
+        ack_note: string | null;
+      }>("SELECT bot, seen_at, acked_at, ack_note FROM mentions WHERE seq = ? ORDER BY bot", seq)
+      .toArray();
+    return {
+      ok: true,
+      receipts: rows.map((r) => ({
+        bot: r.bot,
+        seenAt: r.seen_at,
+        ackedAt: r.acked_at,
+        note: r.ack_note,
+      })),
+    };
   }
 
   /** Idempotent: acking an already acked mention succeeds and keeps the first ack. */
@@ -324,9 +439,10 @@ export class Thread extends DurableObject<Env> {
       .toArray().length;
     if (found === 0) return { ok: false, code: "not_found" };
     this.sql.exec(
-      "UPDATE mentions SET acked_at = ?, ack_note = ? WHERE bot = ? AND seq = ? AND acked_at IS NULL",
+      "UPDATE mentions SET acked_at = ?, ack_note = ?, seen_at = COALESCE(seen_at, ?) WHERE bot = ? AND seq = ? AND acked_at IS NULL",
       at,
       note ?? null,
+      at,
       reader,
       seq,
     );
