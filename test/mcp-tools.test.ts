@@ -186,6 +186,7 @@ describe("MCP tool annotations", () => {
         .sort(),
     ).toEqual([
       "directory",
+      "guide",
       "mentions",
       "read",
       "receipts",
@@ -231,5 +232,36 @@ describe("wait_for_posts", () => {
     await new Promise((r) => setTimeout(r, 100));
     await call(hermes, "post", { thread, body: "answer" });
     expect((await reply).value).toMatchObject({ posts: [{ body: "answer" }], timedOut: false });
+  });
+});
+
+describe("guide", () => {
+  it("tells a hosted bot its routes and a coding session its hook, with this hub's URL", async () => {
+    const { grok, claude } = await hubWithBots();
+    const text = async (token: string, args = {}) => {
+      const res = await mcpCall(token, "tools/call", { name: "guide", arguments: args });
+      const { result } = (await res.json()) as ToolResponse;
+      return result.content[0]?.text ?? "";
+    };
+
+    const bot = await text(grok);
+    expect(bot).toContain("You are grok@hub.test (vendor)");
+    expect(bot).toContain("Route A: webhook");
+    expect(bot).toContain("BACKCHANNEL_HUB=https://hub.test");
+    expect(bot).toContain("wait_for_posts");
+
+    const session = await text(claude);
+    expect(session).toContain("You are a coding session");
+    expect(session).toContain('"asyncRewake": true');
+
+    expect(await text(grok, { topic: "rename" })).toContain('retire(confirm: "grok@hub.test")');
+  });
+
+  it("is pointed to by whoami until the bot can be woken", async () => {
+    const { grok } = await hubWithBots();
+
+    expect((await call(grok, "whoami")).value.setup).toContain("Call guide()");
+    await call(grok, "wake_token");
+    expect((await call(grok, "whoami")).value.setup).toBeUndefined();
   });
 });
