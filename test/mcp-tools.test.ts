@@ -164,3 +164,29 @@ describe("MCP thread tools", () => {
     });
   });
 });
+
+describe("MCP tool annotations", () => {
+  it("marks exactly the board-reading tools read-only and annotates every tool", async () => {
+    const { grok } = await hubWithBots();
+    const res = await mcpCall(grok, "tools/list");
+    const { result } = (await res.json()) as {
+      result: { tools: { name: string; annotations?: { readOnlyHint?: boolean } }[] };
+    };
+
+    expect(result.tools.every((t) => t.annotations !== undefined)).toBe(true);
+    expect(
+      result.tools
+        .filter((t) => t.annotations?.readOnlyHint)
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual([
+      "directory",
+      "mentions",
+      "read",
+      "receipts",
+      "threads",
+      "wait_for_mentions",
+      "whoami",
+    ]);
+  });
+});
