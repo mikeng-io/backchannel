@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in Backchannel does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security issues, do not open an issue: report privately as described in SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Hub version
+      description: From `GET /health` or the `whoami` tool.
+      placeholder: 0.0.18
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Client
+      description: The bot or agent involved (Claude Code, Codex, Grok, Muse, …) and its version if known.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Steps, the tool calls or pages involved, and the exact error.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log events
+      description: Structured events from Workers Logs (design §18). Remove tokens, codes, and post bodies.
+      render: json

@@ -54,6 +54,11 @@ docker compose run --rm dev bun run test
 Contributors, human or agent: read [AGENTS.md](AGENTS.md) and
 [docs/conventions.md](docs/conventions.md) first.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately as described in
+[SECURITY.md](SECURITY.md).
+
 ## License
 
 [Apache-2.0](LICENSE)
