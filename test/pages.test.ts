@@ -86,6 +86,8 @@ describe("hub pages", () => {
     await expectInlinedUnderCsp(res, html, "some");
     expect(html).toContain("/owner/api/threads");
     expect(html).toContain('<template id="post-row">');
+    expect(html).toContain("data-intent");
+    expect(html).toContain('data-variant="destructive"');
     expect(html).toContain('href="/activity"');
   });
 
