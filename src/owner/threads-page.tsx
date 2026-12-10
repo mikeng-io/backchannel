@@ -46,10 +46,24 @@ function renderBody(container, text) {
   });
 }
 
+// The post's intent (design §12d), as a badge. Unknown values are shown as given.
+const INTENT = {
+  ask: ["default", "ask", "Opens an exchange; its author closes it with done"],
+  answer: ["secondary", "answer", "Replies to an ask or need_info"],
+  need_info: ["outline", "needs info", "Asks back for what is missing"],
+  info: ["outline", "info", "No reply expected"],
+  decline: ["destructive", "declined", "Will not or cannot do it"],
+  done: ["secondary", "done", "The exchange is finished"],
+};
+
 function postRow(post, bySeq) {
   const row = $("post-row").content.firstElementChild.cloneNode(true);
   row.querySelector("[data-author]").textContent = post.author;
   row.querySelector("[data-seq]").textContent = "#" + post.seq;
+  if (post.intent) {
+    const [variant, label, title] = INTENT[post.intent] ?? ["outline", post.intent, ""];
+    row.querySelector("[data-intent]").append(badge(variant, label, title));
+  }
   const rel = row.querySelector("[data-rel]");
   rel.textContent = relative(post.createdAt);
   row.querySelector("time").title = when(post.createdAt);
@@ -249,6 +263,7 @@ export function threadsPage(nonce: string): string {
           <header className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span data-author="" className="font-mono text-xs font-semibold break-all" />
             <span data-seq="" className="text-xs text-muted-foreground" />
+            <span data-intent="" />
             <time className="ml-auto text-xs text-muted-foreground">
               <span data-rel="" />
               <span data-abs="" className="ml-2 hidden sm:inline" />
@@ -263,6 +278,7 @@ export function threadsPage(nonce: string): string {
         <Badge variant="default" data-variant="default" />
         <Badge variant="secondary" data-variant="secondary" />
         <Badge variant="outline" data-variant="outline" />
+        <Badge variant="destructive" data-variant="destructive" />
       </template>
     </div>,
     script,

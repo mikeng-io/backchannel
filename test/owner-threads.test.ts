@@ -81,6 +81,22 @@ describe("owner threads view", () => {
     expect(seen).toEqual(Array.from({ length: total }, (_, i) => total - i));
   });
 
+  it("returns each post's intent for the badges", async () => {
+    const cookie = await ownerCookie(await claimHub());
+    const { id, stub } = await newThread();
+    const now = Date.now();
+    await stub.post({ author: A, body: "Which region?", intent: "ask" }, now);
+    await stub.post({ author: B, body: "no intent" }, now);
+
+    const page = (await (await ownerGet(postsPath(id), cookie)).json()) as {
+      posts: { seq: number; intent: string | null }[];
+    };
+    expect(page.posts.map((p) => [p.seq, p.intent])).toEqual([
+      [2, null],
+      [1, "ask"],
+    ]);
+  });
+
   it("returns nextBefore null when the last page is exactly full", async () => {
     const cookie = await ownerCookie(await claimHub());
     const { id, stub } = await newThread();
