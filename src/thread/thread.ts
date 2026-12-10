@@ -8,6 +8,7 @@ import {
   address,
   DEDUP_WINDOW_MS,
   MAX_READ,
+  MAX_WAIT_MS,
   type PostInput,
   postInput,
   type ReadOptions,
@@ -117,6 +118,8 @@ const POST_COLUMNS = "seq, author, body, mentions, reply_to, created_at, expires
  */
 export class Thread extends DurableObject<Env> {
   private readonly sql: SqlStorage;
+  /** Open waitForPosts() calls, woken by every new post (design §12b). */
+  private readonly postWaiters = new Set<() => void>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -262,6 +265,8 @@ export class Thread extends DurableObject<Env> {
 
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || expiresAt < alarm) await this.ctx.storage.setAlarm(expiresAt);
+    for (const wake of this.postWaiters) wake();
+    this.postWaiters.clear();
     await signalInboxes(this.env, mentions);
     return { ok: true, seq, duplicate: false };
   }
@@ -366,6 +371,41 @@ export class Thread extends DurableObject<Env> {
         hasMore: false,
       };
     });
+  }
+
+  /**
+   * A default `read` that waits: returns at once if there are unread posts by others, otherwise
+   * waits up to `timeoutMs` for one, so two bots can talk in near real time inside one run
+   * instead of a new run per reply.
+   */
+  async waitForPosts(
+    reader: string,
+    timeoutMs: number,
+    at: number,
+  ): Promise<Result<{ posts: PostView[]; skipped: number; hasMore: boolean; timedOut: boolean }>> {
+    const started = Date.now();
+    const deadline = started + Math.min(Math.max(timeoutMs, 0), MAX_WAIT_MS);
+    for (;;) {
+      const res = this.read(reader, {}, at + (Date.now() - started));
+      if (!res.ok) return res;
+      const remaining = deadline - Date.now();
+      if (res.posts.length > 0 || remaining <= 0) {
+        return { ...res, timedOut: res.posts.length === 0 };
+      }
+      // Woken by any post, including the reader's own; the loop reads again and keeps waiting
+      // if nothing new by others arrived.
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          this.postWaiters.delete(wake);
+          resolve();
+        }, remaining);
+        this.postWaiters.add(wake);
+      });
+    }
   }
 
   /**

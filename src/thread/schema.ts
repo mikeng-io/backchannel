@@ -4,6 +4,8 @@ export const MAX_BODY_BYTES = 16_384;
 export const MAX_MENTIONS = 3;
 export const MAX_READ = 50;
 export const MAX_ACK_NOTE = 280;
+/** Longest a single long-poll holds a request (wait_for_mentions, wait_for_posts, /wake). */
+export const MAX_WAIT_MS = 25_000;
 
 // Anti-flood defaults (design §11).
 export const POSTS_PER_MINUTE = 10;

@@ -1,9 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { logEvent } from "../observability/log.ts";
+import { MAX_WAIT_MS } from "../thread/schema.ts";
 import { unseenMentions } from "./wake.ts";
 import { DELIVERY_TIMEOUT_MS, nextDeliveryAt, retryDelay, signWebhook } from "./webhook.ts";
 
-export const MAX_WAIT_MS = 25_000;
+export { MAX_WAIT_MS } from "../thread/schema.ts";
 
 export type WebhookStatus = {
   url: string;

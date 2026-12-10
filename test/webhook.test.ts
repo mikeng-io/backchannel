@@ -63,9 +63,9 @@ describe("webhook rules", () => {
     ).toBe("v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=");
   });
 
-  it("merges wakes within 30 s and backs off, then gives up after the fifth failure", () => {
+  it("merges wakes within 5 s and backs off, then gives up after the fifth failure", () => {
     expect(nextDeliveryAt(1000, null)).toBe(1000);
-    expect(nextDeliveryAt(10_000, 0)).toBe(30_000);
+    expect(nextDeliveryAt(1_000, 0)).toBe(5_000);
     expect([1, 2, 3, 4, 5].map(retryDelay)).toEqual([60_000, 300_000, 1_800_000, 7_200_000, null]);
   });
 });

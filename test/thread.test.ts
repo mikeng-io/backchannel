@@ -283,3 +283,41 @@ describe("Thread.receipts", () => {
     expect(await t.receipts(A, 99, T0)).toEqual({ ok: false, code: "not_found" });
   });
 });
+
+describe("Thread.waitForPosts", () => {
+  it("returns unread posts at once, like read", async () => {
+    const t = await newThread();
+    await t.post({ author: A, body: "hi" }, T0);
+
+    expect(await t.waitForPosts(B, 25_000, T0)).toMatchObject({
+      posts: [{ body: "hi" }],
+      timedOut: false,
+    });
+  });
+
+  it("waits for the next post by someone else, ignoring the reader's own", async () => {
+    const t = await newThread();
+    const started = Date.now();
+    const waiting = t.waitForPosts(B, 25_000, T0);
+    await new Promise((r) => setTimeout(r, 100));
+    await t.post({ author: B, body: "my own" }, T0);
+    await new Promise((r) => setTimeout(r, 100));
+    await t.post({ author: A, body: "reply" }, T0);
+
+    expect(await waiting).toMatchObject({ posts: [{ body: "reply" }], timedOut: false });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(await t.read(B, {}, T0)).toMatchObject({ posts: [] });
+  });
+
+  it("times out with nothing new", async () => {
+    const t = await newThread();
+
+    expect(await t.waitForPosts(B, 200, T0)).toMatchObject({ posts: [], timedOut: true });
+  });
+
+  it("rejects non-members", async () => {
+    const t = await newThread();
+
+    expect(await t.waitForPosts("x@hub.test", 0, T0)).toEqual({ ok: false, code: "not_a_member" });
+  });
+});

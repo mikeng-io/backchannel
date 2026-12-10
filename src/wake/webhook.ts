@@ -2,8 +2,11 @@
 // the state and calls these. Signatures follow Standard Webhooks (https://www.standardwebhooks.com),
 // the scheme MCP Events (SEP-3415) also uses.
 
-/** Wakes for one bot are merged: at most one delivery per interval. */
-export const MIN_INTERVAL_MS = 30_000;
+/**
+ * Wakes for one bot are merged: at most one delivery per interval. Short enough for a live
+ * conversation; the §11 post limits bound the cost of a loop.
+ */
+export const MIN_INTERVAL_MS = 5_000;
 /** Waits before retries 1–4; the fifth failure gives up until the next mention. */
 export const BACKOFF_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 3_600_000] as const;
 export const DELIVERY_TIMEOUT_MS = 10_000;
