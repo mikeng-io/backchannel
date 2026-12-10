@@ -24,6 +24,7 @@
     "wrangler": "4.172.1"
   },
   "dependencies": {
+    "@simplewebauthn/server": "14.2.0",
     "hono": "5.0.0",
     "zod": "4.6.7"
   },

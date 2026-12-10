@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import pkg from "../package.json" with { type: "json" };
+import { ownerRoutes } from "./owner/routes.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -9,5 +10,7 @@ app.get("/health", async (c) => {
   const owner = await c.env.DB.prepare("SELECT 1 FROM owner LIMIT 1").first();
   return c.json({ status: "ok", version: pkg.version, claimed: owner !== null });
 });
+
+app.route("/", ownerRoutes);
 
 export default app;
