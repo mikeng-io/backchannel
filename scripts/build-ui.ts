@@ -3,6 +3,7 @@
 //   styles.js          Tailwind output for the stock shadcn/ui theme (src/html/globals.css), with
 //                      its Geist font files inlined as data: URIs.
 //   consent-client.js  Minified browser bundle that hydrates the consent page's Radix controls.
+//   dashboard-client.js  Minified browser bundle that renders the dashboard's charts (Recharts).
 //   wake-script.js     clients/backchannel-wake.sh, served at /clients/backchannel-wake.sh.
 // `bun run test`, `bun run dev` and `bun run release` run it first. Run in the dev container.
 
@@ -39,9 +40,9 @@ function inlineFonts(css: string): string {
   });
 }
 
-async function consentClient(): Promise<string> {
+async function bundle(entry: string): Promise<string> {
   const result = await Bun.build({
-    entrypoints: ["src/pairing/consent-client.tsx"],
+    entrypoints: [entry],
     target: "browser",
     format: "iife",
     minify: true,
@@ -49,12 +50,12 @@ async function consentClient(): Promise<string> {
   });
   const [output] = result.outputs;
   if (!result.success || !output || result.outputs.length !== 1) {
-    throw new AggregateError(result.logs, "consent client bundle failed");
+    throw new AggregateError(result.logs, `${entry} bundle failed`);
   }
   // Inside <script>, "</script" ends the element early. react-dom has it in a string literal,
   // where "<\/" means the same. "<!--" would change how the element is parsed; there is none.
   const code = (await output.text()).replace(/<\/(script)/gi, "<\\/$1");
-  if (code.includes("<!--")) throw new Error("consent client bundle contains <!--");
+  if (code.includes("<!--")) throw new Error(`${entry} bundle contains <!--`);
   return code;
 }
 
@@ -62,10 +63,16 @@ const styles = inlineFonts(tailwind());
 if (/<\/style/i.test(styles)) throw new Error("compiled CSS contains </style");
 writeFileSync(`${OUT}/styles.js`, `export const styles = ${JSON.stringify(styles)};\n`);
 
-const client = await consentClient();
+const client = await bundle("src/pairing/consent-client.tsx");
+const dashboard = await bundle("src/owner/dashboard-client.tsx");
 writeFileSync(
   `${OUT}/consent-client.js`,
   `export const consentClient = ${JSON.stringify(client)};\n`,
+);
+
+writeFileSync(
+  `${OUT}/dashboard-client.js`,
+  `export const dashboardClient = ${JSON.stringify(dashboard)};\n`,
 );
 
 // The wake script bots run locally, served by the hub itself (src/wake/script-route.ts) so a
@@ -77,5 +84,5 @@ writeFileSync(
 );
 
 console.info(
-  `Wrote ${OUT}/wake-script.js and ${OUT}/styles.js (${styles.length} bytes CSS) and ${OUT}/consent-client.js (${client.length} bytes JS)`,
+  `Wrote ${OUT}/wake-script.js and ${OUT}/styles.js (${styles.length} bytes CSS) and ${OUT}/consent-client.js (${client.length} bytes JS) and ${OUT}/dashboard-client.js (${dashboard.length} bytes JS)`,
 );

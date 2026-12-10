@@ -56,6 +56,15 @@ export type Result<T> = ({ ok: true } & T) | { ok: false; code: ThreadError };
 
 export type ThreadStats = { members: number; posts: number; latestSeq: number | null };
 
+/** Live-post and mention numbers for the owner dashboard, over the 7 days up to `at`. */
+export type ThreadOverview = {
+  /** Live posts per 24 h bucket, oldest first; the last bucket ends at `at`. */
+  postsPerDay: number[];
+  mentions: { acked: number; seenNotAcked: number; unseen: number };
+};
+
+export const OVERVIEW_DAYS = 7;
+
 export type OwnerPost = PostView & { receipts: Receipt[] };
 
 type PostRow = {
@@ -566,6 +575,52 @@ export class Thread extends DurableObject<Env> {
       )
       .one();
     return { ok: true, members, posts: live.n, latestSeq: live.latest };
+  }
+
+  /**
+   * Live posts per 24 h bucket and the outcome of the mentions they carry, over the last 7 days.
+   * Read-only, owner dashboard only; expired posts are gone, so a TTL under 7 days lowers the
+   * older buckets.
+   */
+  ownerOverview(at: number): Result<ThreadOverview> {
+    if (!this.settings()) return { ok: false, code: "not_initialized" };
+    const since = at - OVERVIEW_DAYS * DAY_MS;
+    const postsPerDay = new Array<number>(OVERVIEW_DAYS).fill(0);
+    const bucket = `MIN(${OVERVIEW_DAYS - 1}, ${OVERVIEW_DAYS - 1} - CAST((? - created_at) / ${DAY_MS} AS INTEGER))`;
+    for (const r of this.sql
+      .exec<{ d: number; n: number }>(
+        `SELECT ${bucket} AS d, COUNT(*) AS n FROM posts
+         WHERE created_at > ? AND created_at <= ? AND expires_at > ? GROUP BY d`,
+        at,
+        since,
+        at,
+        at,
+      )
+      .toArray()) {
+      postsPerDay[r.d] = r.n;
+    }
+    const m = this.sql
+      .exec<{ acked: number | null; seen: number | null; unseen: number | null }>(
+        `SELECT
+           SUM(m.acked_at IS NOT NULL) AS acked,
+           SUM(m.acked_at IS NULL AND m.seen_at IS NOT NULL) AS seen,
+           SUM(m.acked_at IS NULL AND m.seen_at IS NULL) AS unseen
+         FROM mentions m JOIN posts p ON p.seq = m.seq
+         WHERE p.created_at > ? AND p.created_at <= ? AND p.expires_at > ?`,
+        since,
+        at,
+        at,
+      )
+      .one();
+    return {
+      ok: true,
+      postsPerDay,
+      mentions: {
+        acked: m.acked ?? 0,
+        seenNotAcked: m.seen ?? 0,
+        unseen: m.unseen ?? 0,
+      },
+    };
   }
 
   /**

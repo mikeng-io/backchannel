@@ -6,6 +6,7 @@ import { skillRoutes } from "./mcp/skill-route.ts";
 import { logEvent } from "./observability/log.ts";
 import { activityRoutes } from "./owner/activity-routes.ts";
 import { botsRoutes } from "./owner/bots-routes.ts";
+import { overviewRoutes } from "./owner/overview-routes.ts";
 import { retireRoutes } from "./owner/retire-routes.ts";
 import { ownerRoutes } from "./owner/routes.ts";
 import { sessionRoutes } from "./owner/session-routes.ts";
@@ -41,6 +42,7 @@ app.route("/", botsRoutes);
 app.route("/", sessionRoutes);
 app.route("/", threadsRoutes);
 app.route("/", activityRoutes);
+app.route("/", overviewRoutes);
 
 // OAuth resource and issuer URLs must be absolute, and the hostname is only known per deployment,
 // so one provider is built per origin the Worker is reached on.

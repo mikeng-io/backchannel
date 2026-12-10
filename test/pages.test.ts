@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { dashboardClient } from "../src/html/generated/dashboard-client.js";
 import { styles } from "../src/html/generated/styles.js";
 import { claimHub, fetchHub, openConsent, REDIRECT_URI, registerClient } from "./support/hub.ts";
 
@@ -8,7 +9,7 @@ async function sha256(value: string): Promise<string> {
 }
 
 /** Checks what the CSP requires of a page: everything inline is covered by the nonce or a hash. */
-async function expectInlinedUnderCsp(res: Response, html: string, scripts: "some" | "none") {
+async function expectInlinedUnderCsp(res: Response, html: string, scripts: "some" | "theme-only") {
   const csp = res.headers.get("content-security-policy") ?? "";
   const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
   expect(nonce).toBeDefined();
@@ -22,7 +23,10 @@ async function expectInlinedUnderCsp(res: Response, html: string, scripts: "some
   const scriptAttributes = [...html.matchAll(elements)]
     .filter(([, tag]) => tag === "script")
     .map(([, , attributes]) => attributes);
-  expect(scriptAttributes.length > 0).toBe(scripts === "some");
+  // Every page carries the theme script in its head; "some" pages add their own after it.
+  expect(scriptAttributes.length).toBeGreaterThan(scripts === "some" ? 1 : 0);
+  if (scripts === "theme-only") expect(scriptAttributes.length).toBe(1);
+  expect(html.indexOf("<script")).toBeLessThan(html.indexOf("<body"));
   for (const attributes of scriptAttributes) expect(attributes).toBe(` nonce="${nonce}"`);
 
   // The markup outside them: no other script, no event handlers, every style attribute hashed.
@@ -45,7 +49,7 @@ describe("hub pages", () => {
     await claimHub();
     const res = await fetchHub("/setup");
     expect(res.status).toBe(410);
-    await expectInlinedUnderCsp(res, await res.text(), "none");
+    await expectInlinedUnderCsp(res, await res.text(), "theme-only");
   });
 
   it("inline the stylesheet, hydration bundle and page script on the consent page", async () => {
@@ -95,9 +99,40 @@ describe("hub pages", () => {
     expect(html).toContain('href="/threads"');
   });
 
+  it("inline the stylesheet, chart bundle and page script on the dashboard page", async () => {
+    const res = await fetchHub("/console");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    await expectInlinedUnderCsp(res, html, "some");
+    expect(html).toContain("/owner/api/overview");
+    expect(html).toContain("bcCharts");
+    expect(html).toContain('id="chart-posts"');
+    for (const href of ["/console", "/threads", "/bots", "/activity"]) {
+      expect(html).toContain(`href="${href}"`);
+    }
+  });
+
+  it("redirects /owner to the dashboard", async () => {
+    const res = await fetchHub("/owner", { redirect: "manual" });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("/console");
+  });
+
+  it("sets the theme before first paint and offers a switch on every page", async () => {
+    for (const path of ["/setup", "/retire", "/console", "/threads", "/bots", "/activity"]) {
+      const res = await fetchHub(path);
+      const html = await res.text();
+      expect(html.indexOf('classList.toggle("dark"'), path).toBeGreaterThan(-1);
+      expect(html.indexOf('classList.toggle("dark"'), path).toBeLessThan(html.indexOf("<body"));
+      expect(html, path).toContain('id="theme-toggle"');
+    }
+  });
+
   it("never write bot-supplied text into the owner pages as HTML", async () => {
-    for (const path of ["/bots", "/threads", "/activity"]) {
-      const html = await (await fetchHub(path)).text();
+    for (const path of ["/console", "/bots", "/threads", "/activity"]) {
+      // The chart bundle is React and Recharts, which use innerHTML internally; it never sees
+      // bot text (the page script passes numbers and event names to it).
+      const html = (await (await fetchHub(path)).text()).replace(dashboardClient, "");
       expect(html, path).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
     }
   });
@@ -113,7 +148,7 @@ describe("hub pages", () => {
     const res = await fetchHub(`/authorize?${query}`);
     expect(res.status).toBe(409);
     const html = await res.text();
-    await expectInlinedUnderCsp(res, html, "none");
+    await expectInlinedUnderCsp(res, html, "theme-only");
     expect(html).toContain("This Backchannel has no owner yet.");
   });
 });
