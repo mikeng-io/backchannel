@@ -14,4 +14,8 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates git libatomic1 libstdc++6 \
   && rm -rf /var/lib/apt/lists/*
 
+# The repo is bind-mounted and owned by the host user (a different uid in CI); without this, git
+# refuses to read it ("dubious ownership") and release versioning cannot see the tags.
+RUN git config --system --add safe.directory /app
+
 WORKDIR /app
