@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import pkg from "../package.json" with { type: "json" };
 
 const health = () => exports.default.fetch("https://hub.test/health");
 
@@ -9,7 +10,7 @@ describe("GET /health", () => {
     const res = await health();
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ status: "ok", version: "0.0.0", claimed: false });
+    expect(await res.json()).toEqual({ status: "ok", version: pkg.version, claimed: false });
   });
 
   it("reports a claimed instance once an owner exists", async () => {

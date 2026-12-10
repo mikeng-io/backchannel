@@ -1,0 +1,32 @@
+name: release
+
+# Publishes the bot-friendly deploy artifacts for a version tag (v*):
+#   backchannel-release.json  Worker bundle, bindings, D1 + Durable Object migrations
+#   backchannel-deploy.mjs    API-only deployer (Node.js 20+ or Bun); see INSTALL.md
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose build dev
+      - run: docker compose run --rm -T dev bun install --frozen-lockfile
+      - run: docker compose run --rm -T dev bun run test
+      - run: docker compose run --rm -T dev bun run release
+      - name: Check the tag matches package.json
+        run: |
+          version=$(jq -r .version package.json)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != package.json v$version"; exit 1; }
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          dist/backchannel-release.json dist/backchannel-deploy.mjs
+          --title "$GITHUB_REF_NAME" --generate-notes --verify-tag

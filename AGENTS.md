@@ -22,7 +22,9 @@ and docs disagree silently.
 ```
 src/            Worker source (entry: src/index.ts)
 migrations/     D1 migrations, append-only (`bun run db:migrate` applies them remotely)
-scripts/        Bun scripts (`bun run setup`); helpers without runtime imports are tested in workerd
+scripts/        Release build (`bun run release`) and the API-only deployer (`deploy.ts`); pure
+                planning in `deploy-plan.ts` is tested in workerd
+INSTALL.md      Agent-readable install guide; keep it in step with scripts/deploy.ts
 docker/         Toolchain image (oven/bun) used by compose.yaml and CI
 test/           Vitest tests, run inside workerd via @cloudflare/vitest-plugin
 docs/design/    Design documents (behavioural spec)
