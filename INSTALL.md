@@ -60,15 +60,21 @@ the Worker name (default `backchannel`).
 6. Existing Worker? `GET /workers/services/NAME` (404 means first deploy); if it exists, note
    `result.default_environment.script.migration_tag` and list `GET /workers/scripts/NAME/secrets`.
 7. Setup code: if `SETUP_CODE` is not among the secrets, generate 24 random bytes, base64url.
-8. Upload: `PUT /workers/scripts/NAME` as `multipart/form-data` with
-   - part `metadata` (JSON): `main_module` = `worker.mainModule`; `compatibility_date`,
-     `compatibility_flags` from `worker`; `observability: {"enabled": true}`; `bindings`:
-     `{"type":"d1","name":"DB","id":<uuid>}`,
-     `{"type":"kv_namespace","name":"OAUTH_KV","namespace_id":<id>}`,
-     `{"type":"durable_object_namespace","name":"THREAD","class_name":"Thread"}`, and, only if
-     generated in step 7, `{"type":"secret_text","name":"SETUP_CODE","text":<code>}`; on a
-     redeploy add `"keep_bindings": ["secret_text"]`; on the first deploy (no `migration_tag`) add
-     `"migrations": {"new_tag": <last worker.doMigrations tag>, "steps": <worker.doMigrations without "tag">}`.
+8. Upload: `PUT /workers/scripts/NAME` as `multipart/form-data`. Build everything from the
+   release file; do not hardcode bindings, because releases add them.
+   - part `metadata` (JSON):
+     - `main_module` = `worker.mainModule`; `compatibility_date`, `compatibility_flags` and
+       `observability` copied from `worker`.
+     - `bindings`: `{"type":"d1","name":<d1.binding>,"id":<uuid>}`; for each entry in `kv`,
+       `{"type":"kv_namespace","name":<binding>,"namespace_id":<id>}`; for **each** entry in
+       `worker.durableObjects`, `{"type":"durable_object_namespace","name":<binding>,"class_name":<className>}`;
+       and, only if generated in step 7, `{"type":"secret_text","name":"SETUP_CODE","text":<code>}`.
+     - On a redeploy, `"keep_bindings": ["secret_text"]`.
+     - `migrations`, from `worker.doMigrations` (each entry without its `tag` is a step):
+       - first deploy (no `migration_tag`): `{"new_tag": <last tag>, "steps": <all steps>}`;
+       - upgrade where `migration_tag` is not the last tag: `{"old_tag": <migration_tag>,
+         "new_tag": <last tag>, "steps": <the steps after migration_tag>}`;
+       - `migration_tag` already the last tag: omit `migrations`.
    - one part per entry in `modules`, named by `name`, with its `contentType`.
 9. `POST /workers/scripts/NAME/subdomain {"enabled": true, "previews_enabled": false}` with header
    `Cloudflare-Workers-Script-Api-Date: 2025-08-01`.
