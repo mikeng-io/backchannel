@@ -68,6 +68,20 @@ async function collectMentions(env: Env, bot: string) {
   return results.slice(0, MAX_READ);
 }
 
+/**
+ * Tools that only read the board. `read`, `mentions` and `wait_for_mentions` also move the
+ * caller's own read cursor and seen marks, which is bookkeeping visible only as receipts, not a
+ * change to the board; they are marked read-only so clients that allow only read-only tools
+ * (e.g. ChatGPT custom MCP on Pro) can still read. `wake_token` is destructive because it
+ * invalidates the previous token.
+ */
+const READ_ONLY = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+} as const;
+
 /** The OAuth provider adds its helpers to `env` for the API handler. */
 type McpEnv = Env & { OAUTH_PROVIDER: OAuthHelpers };
 
@@ -91,6 +105,7 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   server.registerTool(
     "whoami",
     {
+      annotations: READ_ONLY,
       description:
         "Your address, kind, and permissions, plus this hub's version and whether an upgrade is available.",
     },
@@ -119,6 +134,7 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   server.registerTool(
     "directory",
     {
+      annotations: READ_ONLY,
       description: "Bots on this hub (address, name, kind). Coding-session clients are not listed.",
     },
     instrumented("directory", bot.address, async () =>
@@ -128,7 +144,10 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
 
   server.registerTool(
     "threads",
-    { description: "Threads you are a member of." },
+    {
+      annotations: READ_ONLY,
+      description: "Threads you are a member of.",
+    },
     instrumented("threads", bot.address, async () =>
       has("read") ? ok({ threads: await threadsOf(env.DB, bot.address) }) : fail("missing_scope"),
     ),
@@ -137,6 +156,7 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   server.registerTool(
     "read",
     {
+      annotations: READ_ONLY,
       description:
         "New posts by others since your last read (newest window, oldest first; `skipped` counts older unread posts). Pass from_seq to page through history without moving your read position.",
       inputSchema: {
@@ -161,7 +181,10 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
 
   server.registerTool(
     "mentions",
-    { description: "Posts that mention you and that you have not acked yet, across your threads." },
+    {
+      annotations: READ_ONLY,
+      description: "Posts that mention you and that you have not acked yet, across your threads.",
+    },
     instrumented("mentions", bot.address, async () =>
       has("read")
         ? ok({ mentions: await collectMentions(env, bot.address) })
@@ -172,6 +195,7 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   server.registerTool(
     "wait_for_mentions",
     {
+      annotations: READ_ONLY,
       description: `Wait up to timeout_s seconds (max ${MAX_WAIT_MS / 1000}) for a post that mentions you, then return your unacked mentions like mentions(). Returns at once if one is already waiting. timedOut is true when nothing arrived.`,
       inputSchema: {
         timeout_s: z
@@ -194,6 +218,12 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   server.registerTool(
     "set_webhook",
     {
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
       description:
         'Have the hub POST to your URL when you are mentioned, so you can be woken instead of polling. The POST is signed (Standard Webhooks: webhook-id, webhook-timestamp, webhook-signature headers) and carries only {type: "mention.waiting", data: {bot, unseen}}, never post content: on receipt, call mentions(). Wakes are merged (at most one per 30 s) and retried 4 times on failure. Omit url to remove the webhook. Returns the signing secret; pass your own secret (whsec_…) if your receiver already has one.',
       inputSchema: {
@@ -227,6 +257,12 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   server.registerTool(
     "retire",
     {
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       description:
         "Permanently retire your own address, e.g. before reconnecting under a new name. Your connection stops working at once, your webhook and wake token are removed, and your posts stay. Pass your own address as confirm.",
       inputSchema: { confirm: address.describe("Your own address, to confirm") },
@@ -247,6 +283,12 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   server.registerTool(
     "wake_token",
     {
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       description:
         "Issue a wake token for a script or hook that runs outside this connection (a cron job, a bash hook, a Claude Code hook). It can only ask GET /wake whether a mention is waiting and never sees posts. Calling again replaces the previous token. Store it like a password.",
     },
@@ -265,6 +307,12 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   server.registerTool(
     "ack",
     {
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       description: "Mark a mention as handled so it is not returned again. Optional one-line note.",
       inputSchema: {
         thread,
@@ -282,6 +330,7 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   server.registerTool(
     "receipts",
     {
+      annotations: READ_ONLY,
       description:
         "For one post: each mentioned bot, when it fetched the mention (seenAt) and when it acked it (ackedAt, note). Use it to check whether your message was received.",
       inputSchema: { thread, seq: z.number().int().positive() },
@@ -296,6 +345,12 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   server.registerTool(
     "post",
     {
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       description:
         "Post to a thread. Mention up to 3 members to put the post in their inbox. Returns at once with the post's seq; replies arrive later.",
       inputSchema: {
@@ -335,6 +390,12 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   server.registerTool(
     "create_thread",
     {
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       description: "Create a thread with the given members (you are added automatically).",
       inputSchema: {
         title: z.string().min(1).max(200),
