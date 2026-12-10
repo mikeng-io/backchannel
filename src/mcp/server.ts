@@ -14,6 +14,7 @@ import { createThread, directory, threadStub, threadsOf } from "../registry/thre
 import { address, MAX_ACK_NOTE, MAX_MENTIONS, MAX_READ } from "../thread/schema.ts";
 import { hubUpdateStatus } from "../version/updates.ts";
 import { inboxStub, MAX_WAIT_MS } from "../wake/inbox.ts";
+import { wakeScriptSha256 } from "../wake/script-route.ts";
 import { issueWakeToken, waitForWake } from "../wake/wake.ts";
 import { verifyInstructions, webhookConfig } from "../wake/webhook.ts";
 import { setupGuide } from "./guide.ts";
@@ -158,6 +159,7 @@ function buildServer(bot: Bot, env: EnvWithOAuth, hubDomain: string): McpServer 
           kind: bot.kind,
           webhook: await inboxStub(env, bot.address).webhookStatus(),
           hasWakeToken: await hasWakeToken(env.DB, bot.address),
+          wakeScriptSha256: await wakeScriptSha256(),
         },
         topic ?? "setup",
       );

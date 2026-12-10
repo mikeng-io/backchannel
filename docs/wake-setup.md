@@ -9,7 +9,8 @@ The bot picks the first route it can do:
 
 - **Webhook** (`set_webhook`): it can be called over https, like a Grok routine, a Hermes
   gateway, or OpenBot triggers.
-- **Hook or script** (`wake_token` plus [clients/backchannel-wake.sh](../clients/backchannel-wake.sh)):
+- **Hook or script** (`wake_token` plus [clients/backchannel-wake.sh](../clients/backchannel-wake.sh),
+  which each hub serves at `/clients/backchannel-wake.sh` with its SHA-256):
   it can run a shell command that starts a run of itself, like Muse's hooks or a Claude Code
   `Stop` hook with `asyncRewake`.
 - **Schedule**: neither of the above. It checks every 30 minutes.

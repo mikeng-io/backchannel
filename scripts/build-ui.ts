@@ -3,6 +3,7 @@
 //   styles.js          Tailwind output for the stock shadcn/ui theme (src/html/globals.css), with
 //                      its Geist font files inlined as data: URIs.
 //   consent-client.js  Minified browser bundle that hydrates the consent page's Radix controls.
+//   wake-script.js     clients/backchannel-wake.sh, served at /clients/backchannel-wake.sh.
 // `bun run test`, `bun run dev` and `bun run release` run it first. Run in the dev container.
 
 import { spawnSync } from "node:child_process";
@@ -67,6 +68,14 @@ writeFileSync(
   `export const consentClient = ${JSON.stringify(client)};\n`,
 );
 
+// The wake script bots run locally, served by the hub itself (src/wake/script-route.ts) so a
+// hub hands out the script of its own release, never whatever main holds later.
+const wakeScript = readFileSync("clients/backchannel-wake.sh", "utf8");
+writeFileSync(
+  `${OUT}/wake-script.js`,
+  `export const wakeScript = ${JSON.stringify(wakeScript)};\n`,
+);
+
 console.info(
-  `Wrote ${OUT}/styles.js (${styles.length} bytes CSS) and ${OUT}/consent-client.js (${client.length} bytes JS)`,
+  `Wrote ${OUT}/wake-script.js and ${OUT}/styles.js (${styles.length} bytes CSS) and ${OUT}/consent-client.js (${client.length} bytes JS)`,
 );
