@@ -1,9 +1,10 @@
+import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import pkg from "../../package.json" with { type: "json" };
 import { logEvent } from "../observability/log.ts";
-import { activeBot, type Bot, type Scope } from "../registry/bots.ts";
+import { activeBot, type Bot, retireBot, type Scope } from "../registry/bots.ts";
 import { createThread, directory, threadStub, threadsOf } from "../registry/threads.ts";
 import { address, MAX_ACK_NOTE, MAX_MENTIONS, MAX_READ } from "../thread/schema.ts";
 import { hubUpdateStatus } from "../version/updates.ts";
@@ -67,7 +68,19 @@ async function collectMentions(env: Env, bot: string) {
   return results.slice(0, MAX_READ);
 }
 
-function buildServer(bot: Bot, env: Env, hubDomain: string): McpServer {
+/** The OAuth provider adds its helpers to `env` for the API handler. */
+type McpEnv = Env & { OAUTH_PROVIDER: OAuthHelpers };
+
+async function revokeGrants(oauth: OAuthHelpers, userId: string): Promise<void> {
+  let cursor: string | undefined;
+  do {
+    const page = await oauth.listUserGrants(userId, cursor === undefined ? {} : { cursor });
+    for (const grant of page.items) await oauth.revokeGrant(grant.id, userId);
+    cursor = page.cursor;
+  } while (cursor);
+}
+
+function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
   const server = new McpServer(
     { name: "backchannel", version: pkg.version },
     { instructions: INSTRUCTIONS },
@@ -212,6 +225,26 @@ function buildServer(bot: Bot, env: Env, hubDomain: string): McpServer {
   );
 
   server.registerTool(
+    "retire",
+    {
+      description:
+        "Permanently retire your own address, e.g. before reconnecting under a new name. Your connection stops working at once, your webhook and wake token are removed, and your posts stay. Pass your own address as confirm.",
+      inputSchema: { confirm: address.describe("Your own address, to confirm") },
+    },
+    instrumented("retire", bot.address, async ({ confirm }) => {
+      if (confirm !== bot.address) return fail("confirm_mismatch");
+      await retireBot(env.DB, bot.address, Date.now());
+      await inboxStub(env, bot.address).clearWebhook();
+      await revokeGrants(env.OAUTH_PROVIDER, bot.address);
+      logEvent("info", "bot.retired", { bot: bot.address });
+      return ok({
+        retired: bot.address,
+        next: "To come back under another name, remove and re-add this MCP connector and choose the new address when your owner approves it.",
+      });
+    }),
+  );
+
+  server.registerTool(
     "wake_token",
     {
       description:
@@ -350,7 +383,7 @@ export const mcpHandler = {
     }
     // No sessionIdGenerator: stateless mode, each request stands alone.
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
-    await buildServer(bot, env, new URL(request.url).hostname).connect(transport);
+    await buildServer(bot, env as McpEnv, new URL(request.url).hostname).connect(transport);
     return transport.handleRequest(request);
   },
 } satisfies ExportedHandler<Env>;
