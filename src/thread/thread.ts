@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { checkPostRules, expiryFor } from "./rules.ts";
 import {
   ackNote,
+  address,
   MAX_READ,
   type PostInput,
   postInput,
@@ -141,6 +142,18 @@ export class Thread extends DurableObject<Env> {
         this.sql.exec("INSERT INTO members (address, joined_at) VALUES (?, ?)", m, at);
       }
     });
+    return { ok: true };
+  }
+
+  /** Idempotent: adding an existing member succeeds without change. */
+  addMember(member: string, at: number): Result<object> {
+    if (!address.safeParse(member).success) return { ok: false, code: "invalid_request" };
+    if (!this.settings()) return { ok: false, code: "not_initialized" };
+    this.sql.exec(
+      "INSERT INTO members (address, joined_at) VALUES (?, ?) ON CONFLICT (address) DO NOTHING",
+      member,
+      at,
+    );
     return { ok: true };
   }
 

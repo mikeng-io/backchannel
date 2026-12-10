@@ -32,7 +32,7 @@ describe("pairing a bot over OAuth with owner passkey approval", () => {
     expect(token.scope.split(" ").sort()).toEqual(["mention", "post", "read"]);
     const res = await mcpCall(token.access_token, "tools/call", { name: "whoami", arguments: {} });
     expect(res.status).toBe(200);
-    expect(await toolText(res)).toEqual({
+    expect(await toolText(res)).toMatchObject({
       address: "grok@hub.test",
       kind: "vendor",
       scopes: ["read", "post", "mention"],

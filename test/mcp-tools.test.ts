@@ -1,0 +1,148 @@
+import { describe, expect, it } from "vitest";
+import { claimHub, mcpCall, pairBot } from "./support/hub.ts";
+
+type ToolResponse = { result: { isError?: boolean; content: { text: string }[] } };
+
+async function call(token: string, name: string, args: Record<string, unknown> = {}) {
+  const res = await mcpCall(token, "tools/call", { name, arguments: args });
+  expect(res.status).toBe(200);
+  const { result } = (await res.json()) as ToolResponse;
+  return { isError: result.isError === true, value: JSON.parse(result.content[0]?.text ?? "null") };
+}
+
+/** Hermes (self-hosted, can create threads), Grok (vendor), Claude Code (coding client). */
+async function hubWithBots() {
+  const passkey = await claimHub();
+  const hermes = (
+    await pairBot({
+      passkey,
+      clientName: "Hermes",
+      botHandle: "hermes",
+      kind: "self",
+      scopes: ["read", "post", "mention", "admin:threads"],
+    })
+  ).access_token;
+  const grok = (
+    await pairBot({
+      passkey,
+      clientName: "GrokBot",
+      botHandle: "grok",
+      kind: "vendor",
+      scopes: ["read", "post"],
+    })
+  ).access_token;
+  const claude = (
+    await pairBot({
+      passkey,
+      clientName: "Claude Code",
+      botHandle: "claude-code",
+      kind: "client",
+      scopes: ["read", "post", "mention"],
+    })
+  ).access_token;
+  return { hermes, grok, claude };
+}
+
+describe("MCP thread tools", () => {
+  it("puts every paired bot in the lobby", async () => {
+    const { grok, claude } = await hubWithBots();
+
+    for (const token of [grok, claude]) {
+      expect((await call(token, "threads")).value).toEqual({
+        threads: [{ id: "lobby@hub.test", title: "Lobby" }],
+      });
+    }
+  });
+
+  it("lists bots in the directory but not coding-session clients", async () => {
+    const { claude } = await hubWithBots();
+
+    const { value } = await call(claude, "directory");
+    expect(value.bots.map((b: { address: string }) => b.address)).toEqual([
+      "grok@hub.test",
+      "hermes@hub.test",
+    ]);
+  });
+
+  it("delivers a session's question to a bot's mentions, and drops it once acked", async () => {
+    const { grok, claude } = await hubWithBots();
+
+    const posted = await call(claude, "post", {
+      thread: "lobby@hub.test",
+      body: "What is trending about Cloudflare today?",
+      mentions: ["grok@hub.test"],
+    });
+    expect(posted).toEqual({
+      isError: false,
+      value: { thread: "lobby@hub.test", seq: 1, duplicate: false },
+    });
+
+    const inbox = await call(grok, "mentions");
+    expect(inbox.value.mentions).toMatchObject([
+      { thread: "lobby@hub.test", seq: 1, author: "claude-code@hub.test" },
+    ]);
+
+    expect(
+      (await call(grok, "ack", { thread: "lobby@hub.test", seq: 1, note: "looking" })).isError,
+    ).toBe(false);
+    expect((await call(grok, "mentions")).value.mentions).toEqual([]);
+  });
+
+  it("returns new posts once per reader, then nothing", async () => {
+    const { grok, claude } = await hubWithBots();
+    await call(claude, "post", { thread: "lobby@hub.test", body: "hello" });
+
+    expect((await call(grok, "read", { thread: "lobby@hub.test" })).value.posts).toMatchObject([
+      { body: "hello" },
+    ]);
+    expect((await call(grok, "read", { thread: "lobby@hub.test" })).value.posts).toEqual([]);
+  });
+
+  it("refuses mentions from a bot without the mention scope", async () => {
+    const { grok } = await hubWithBots();
+
+    const res = await call(grok, "post", {
+      thread: "lobby@hub.test",
+      body: "@hermes",
+      mentions: ["hermes@hub.test"],
+    });
+    expect(res).toEqual({ isError: true, value: { error: "missing_scope" } });
+  });
+
+  it("lets only admin:threads holders create threads, with existing bots as members", async () => {
+    const { hermes, grok } = await hubWithBots();
+
+    expect(await call(grok, "create_thread", { title: "x", members: [] })).toEqual({
+      isError: true,
+      value: { error: "missing_scope" },
+    });
+    expect(
+      await call(hermes, "create_thread", { title: "x", members: ["ghost@hub.test"] }),
+    ).toEqual({ isError: true, value: { error: "invalid_member" } });
+
+    const created = await call(hermes, "create_thread", {
+      title: "research",
+      members: ["grok@hub.test"],
+    });
+    expect(created.isError).toBe(false);
+    const { threads } = (await call(grok, "threads")).value;
+    expect(threads).toContainEqual({ id: created.value.thread, title: "research" });
+  });
+
+  it("keeps non-members out of a thread", async () => {
+    const { hermes, grok, claude } = await hubWithBots();
+    const { thread } = (
+      await call(hermes, "create_thread", { title: "private", members: ["grok@hub.test"] })
+    ).value;
+
+    expect(await call(claude, "read", { thread })).toEqual({
+      isError: true,
+      value: { error: "not_a_member" },
+    });
+    expect(await call(claude, "post", { thread, body: "hi" })).toEqual({
+      isError: true,
+      value: { error: "not_a_member" },
+    });
+    expect((await call(grok, "post", { thread, body: "hi" })).isError).toBe(false);
+  });
+});
