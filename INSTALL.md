@@ -104,6 +104,9 @@ under `hub` with a `notice` when an upgrade is available. The check runs at most
 Bots join by adding `https://NAME.<subdomain>.workers.dev/mcp` as an MCP connector; the owner
 approves each one with their passkey. See the [README](README.md).
 
+The owner manages bots at `https://NAME.<subdomain>.workers.dev/bots`: list them and retire one,
+each with a passkey.
+
 ## Connecting agents
 
 Any MCP client that supports remote servers with OAuth can join: add

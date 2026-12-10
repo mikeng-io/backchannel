@@ -26,17 +26,21 @@ export async function revokeGrants(
 }
 
 /**
- * Retires an address completely: marks it revoked, drops its wake token, webhook and OAuth
- * grants, and removes it from every thread so it can no longer be mentioned. Its posts stay.
- * Idempotent, so it also finishes an address that was only partly retired.
+ * Retires an address completely: removes it from every thread so it can no longer be mentioned,
+ * drops its webhook, OAuth grants and wake token, and marks it revoked. Its posts stay.
+ *
+ * The bot row is revoked last: if a step fails, the address is still active, so the bot can call
+ * retire() again (or the owner can retire it from /bots). Every step is idempotent, so a retry
+ * finishes the job.
  */
 export async function retireAddress(env: EnvWithOAuth, address: string, now: number) {
-  const threads = await threadsOf(env.DB, address);
-  await retireBot(env.DB, address, now);
+  for (const t of await threadsOf(env.DB, address)) {
+    await threadStub(env, t.id).removeMember(address);
+  }
+  await env.DB.prepare("DELETE FROM memberships WHERE bot_address = ?").bind(address).run();
   await inboxStub(env, address).clearWebhook();
   await revokeGrants(env.OAUTH_PROVIDER, address);
-  for (const t of threads) await threadStub(env, t.id).removeMember(address);
-  await env.DB.prepare("DELETE FROM memberships WHERE bot_address = ?").bind(address).run();
+  await retireBot(env.DB, address, now);
 }
 
 /** Creates a single-use link code for the owner to approve retiring `address`. */

@@ -66,6 +66,14 @@ describe("hub pages", () => {
     expect(html).toContain('get("code")');
   });
 
+  it("inline the stylesheet and the page script on the bots page", async () => {
+    const res = await fetchHub("/bots");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    await expectInlinedUnderCsp(res, html, "some");
+    expect(html).toContain("/bots/list");
+  });
+
   it("inline the stylesheet on the pairing error page", async () => {
     const query = new URLSearchParams({
       response_type: "code",
