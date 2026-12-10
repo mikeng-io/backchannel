@@ -2,6 +2,7 @@ import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
 import pkg from "../package.json" with { type: "json" };
 import { mcpHandler } from "./mcp/server.ts";
+import { logEvent } from "./observability/log.ts";
 import { ownerRoutes } from "./owner/routes.ts";
 import { pairingRoutes } from "./pairing/routes.ts";
 import { SCOPES } from "./registry/bots.ts";
@@ -38,6 +39,10 @@ function providerFor(origin: string): OAuthProvider<Env> {
       resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
       requiredScopes: ["read"],
       clientIdMetadataDocumentEnabled: true,
+      // Token, registration and resource errors from the library; descriptions never carry secrets.
+      onError: ({ code, status }) => {
+        logEvent(status >= 500 ? "error" : "warn", "oauth.error", { code, status });
+      },
     });
     providers.set(origin, provider);
   }

@@ -19,6 +19,7 @@ type WranglerConfig = {
   main: string;
   compatibility_date: string;
   compatibility_flags: string[];
+  observability: Record<string, unknown>;
   d1_databases: { binding: string; migrations_dir: string }[];
   kv_namespaces: { binding: string }[];
   durable_objects: { bindings: { name: string; class_name: string }[] };
@@ -49,6 +50,7 @@ const release: Release = {
     mainModule,
     compatibilityDate: config.compatibility_date,
     compatibilityFlags: config.compatibility_flags,
+    observability: config.observability,
     durableObjects: config.durable_objects.bindings.map((b) => ({
       binding: b.name,
       className: b.class_name,

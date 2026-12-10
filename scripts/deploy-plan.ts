@@ -11,6 +11,7 @@ export type Release = {
     mainModule: string;
     compatibilityDate: string;
     compatibilityFlags: string[];
+    observability: Record<string, unknown>;
     durableObjects: { binding: string; className: string }[];
     doMigrations: { tag: string; new_sqlite_classes?: string[] }[];
   };
@@ -98,7 +99,7 @@ export function workerMetadata(
     main_module: w.mainModule,
     compatibility_date: w.compatibilityDate,
     compatibility_flags: w.compatibilityFlags,
-    observability: { enabled: true },
+    observability: w.observability,
     bindings: [
       { type: "d1", name: release.d1.binding, id: ids.databaseId },
       ...release.kv.map((k) => {

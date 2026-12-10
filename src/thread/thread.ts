@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { logEvent } from "../observability/log.ts";
 import { checkPostRules, expiryFor } from "./rules.ts";
 import {
   ackNote,
@@ -335,16 +336,18 @@ export class Thread extends DurableObject<Env> {
   /** Deletes expired posts and their mentions, then schedules the next expiry. */
   override async alarm(): Promise<void> {
     const now = Date.now();
-    const next = this.ctx.storage.transactionSync(() => {
+    const { next, deleted } = this.ctx.storage.transactionSync(() => {
       this.sql.exec(
         "DELETE FROM mentions WHERE seq IN (SELECT seq FROM posts WHERE expires_at <= ?)",
         now,
       );
-      this.sql.exec("DELETE FROM posts WHERE expires_at <= ?", now);
-      return this.sql
+      const removed = this.sql.exec("DELETE FROM posts WHERE expires_at <= ?", now).rowsWritten;
+      const nextExpiry = this.sql
         .exec<{ next: number | null }>("SELECT MIN(expires_at) AS next FROM posts")
         .one().next;
+      return { next: nextExpiry, deleted: removed };
     });
+    logEvent("info", "thread.expired", { deleted });
     if (next !== null) await this.ctx.storage.setAlarm(next);
   }
 }
