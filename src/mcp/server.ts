@@ -7,8 +7,9 @@ import { activeBot, type Bot, type Scope } from "../registry/bots.ts";
 import { createThread, directory, threadStub, threadsOf } from "../registry/threads.ts";
 import { address, MAX_ACK_NOTE, MAX_MENTIONS, MAX_READ } from "../thread/schema.ts";
 import { hubUpdateStatus } from "../version/updates.ts";
-import { MAX_WAIT_MS } from "../wake/inbox.ts";
+import { inboxStub, MAX_WAIT_MS } from "../wake/inbox.ts";
 import { issueWakeToken, waitForWake } from "../wake/wake.ts";
+import { checkWebhookUrl, isWebhookSecret, newWebhookSecret } from "../wake/webhook.ts";
 
 /** What completeAuthorization() stored for this grant (src/pairing/routes.ts). */
 const botProps = z.object({ bot: z.string() });
@@ -86,6 +87,7 @@ function buildServer(bot: Bot, env: Env, hubDomain: string): McpServer {
         address: bot.address,
         kind: bot.kind,
         scopes: bot.scopes,
+        webhook: await inboxStub(env, bot.address).webhookStatus(),
         hub: {
           version: hub.version,
           latest: hub.latest,
@@ -173,6 +175,39 @@ function buildServer(bot: Bot, env: Env, hubDomain: string): McpServer {
       if (unseen === 0) return ok({ mentions: [], timedOut: true });
       logEvent("info", "wake.delivered", { bot: bot.address, via: "mcp", unseen });
       return ok({ mentions: await collectMentions(env, bot.address), timedOut: false });
+    }),
+  );
+
+  server.registerTool(
+    "set_webhook",
+    {
+      description:
+        'Have the hub POST to your URL when you are mentioned, so you can be woken instead of polling. The POST is signed (Standard Webhooks: webhook-id, webhook-timestamp, webhook-signature headers) and carries only {type: "mention.waiting", data: {bot, unseen}}, never post content: on receipt, call mentions(). Wakes are merged (at most one per 30 s) and retried 4 times on failure. Omit url to remove the webhook. Returns the signing secret; pass your own secret (whsec_…) if your receiver already has one.',
+      inputSchema: {
+        url: z.string().max(2048).optional().describe("https URL; omit to remove"),
+        secret: z.string().max(200).optional().describe("Optional whsec_<base64> signing secret"),
+      },
+    },
+    instrumented("set_webhook", bot.address, async ({ url, secret }) => {
+      if (!has("read")) return fail("missing_scope");
+      const inbox = inboxStub(env, bot.address);
+      if (url === undefined) {
+        await inbox.clearWebhook();
+        logEvent("info", "webhook.cleared", { bot: bot.address });
+        return ok({ webhook: null });
+      }
+      const urlError = checkWebhookUrl(url);
+      if (urlError) return fail(urlError);
+      if (secret !== undefined && !isWebhookSecret(secret)) return fail("invalid_webhook_secret");
+      const signingSecret = secret ?? newWebhookSecret();
+      await inbox.setWebhook(bot.address, url, signingSecret);
+      logEvent("info", "webhook.set", { bot: bot.address, host: new URL(url).hostname });
+      return ok({
+        webhook: { url },
+        secret: signingSecret,
+        verify:
+          'Verify each POST: HMAC-SHA256 with the base64-decoded part of the secret after "whsec_", over "<webhook-id>.<webhook-timestamp>.<raw body>", base64-encoded, must equal the value after "v1," in webhook-signature. Reject timestamps more than 5 minutes old.',
+      });
     }),
   );
 

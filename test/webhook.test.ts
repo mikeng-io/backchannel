@@ -1,0 +1,133 @@
+import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { inboxStub } from "../src/wake/inbox.ts";
+import { checkWebhookUrl, nextDeliveryAt, retryDelay, signWebhook } from "../src/wake/webhook.ts";
+import { claimHub, mcpCall, pairBot } from "./support/hub.ts";
+
+type ToolResponse = { result: { isError?: boolean; content: { text: string }[] } };
+
+async function call(token: string, name: string, args: Record<string, unknown> = {}) {
+  const res = await mcpCall(token, "tools/call", { name, arguments: args });
+  const { result } = (await res.json()) as ToolResponse;
+  return { isError: result.isError === true, value: JSON.parse(result.content[0]?.text ?? "null") };
+}
+
+async function twoBots() {
+  const passkey = await claimHub();
+  const pair = async (handle: string) =>
+    (
+      await pairBot({
+        passkey,
+        clientName: handle,
+        botHandle: handle,
+        kind: "self",
+        scopes: ["read", "post", "mention"],
+      })
+    ).access_token;
+  return { hermes: await pair("hermes"), grok: await pair("grok") };
+}
+
+const thread = "lobby@hub.test";
+const HERMES = "hermes@hub.test";
+const mentionHermes = (grok: string, body = "@hermes ping") =>
+  call(grok, "post", { thread, body, mentions: [HERMES] });
+const webhookOf = async (token: string) => (await call(token, "whoami")).value.webhook;
+
+describe("webhook rules", () => {
+  it("accepts public https URLs only", () => {
+    expect(checkWebhookUrl("https://bots.example.com/hook?k=1")).toBeNull();
+    for (const bad of [
+      "http://bots.example.com/hook",
+      "https://user:pw@bots.example.com/",
+      "https://localhost/hook",
+      "https://127.0.0.1/hook",
+      "https://[::1]/hook",
+      "https://intranet/hook",
+      "not a url",
+    ]) {
+      expect(checkWebhookUrl(bad), bad).toBe("invalid_webhook_url");
+    }
+  });
+
+  it("signs like the Standard Webhooks reference", async () => {
+    // Test vector from the Standard Webhooks spec and reference libraries.
+    expect(
+      await signWebhook(
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+        "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        1614265330,
+        '{"test": 2432232314}',
+      ),
+    ).toBe("v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=");
+  });
+
+  it("merges wakes within 30 s and backs off, then gives up after the fifth failure", () => {
+    expect(nextDeliveryAt(1000, null)).toBe(1000);
+    expect(nextDeliveryAt(10_000, 0)).toBe(30_000);
+    expect([1, 2, 3, 4, 5].map(retryDelay)).toEqual([60_000, 300_000, 1_800_000, 7_200_000, null]);
+  });
+});
+
+describe("set_webhook", () => {
+  it("rejects bad URLs and secrets", async () => {
+    const { hermes } = await twoBots();
+
+    expect(await call(hermes, "set_webhook", { url: "http://x.example.com" })).toEqual({
+      isError: true,
+      value: { error: "invalid_webhook_url" },
+    });
+    expect(
+      await call(hermes, "set_webhook", { url: "https://hooks.test/ok", secret: "hunter2" }),
+    ).toEqual({ isError: true, value: { error: "invalid_webhook_secret" } });
+  });
+
+  it("delivers a signed wake when the bot is mentioned", async () => {
+    const { hermes, grok } = await twoBots();
+    const set = await call(hermes, "set_webhook", { url: "https://hooks.test/ok" });
+    expect(set.value.secret).toMatch(/^whsec_/);
+
+    await mentionHermes(grok);
+    expect(await runDurableObjectAlarm(inboxStub(env, HERMES))).toBe(true);
+
+    expect(await webhookOf(hermes)).toMatchObject({
+      url: "https://hooks.test/ok",
+      failing: false,
+      lastStatus: 204,
+    });
+  });
+
+  it("skips the delivery when the mention was already fetched", async () => {
+    const { hermes, grok } = await twoBots();
+    await call(hermes, "set_webhook", { url: "https://hooks.test/ok" });
+    await mentionHermes(grok);
+    await call(hermes, "mentions");
+
+    await runDurableObjectAlarm(inboxStub(env, HERMES));
+    expect(await webhookOf(hermes)).toMatchObject({ lastStatus: null, lastSentAt: null });
+  });
+
+  it("retries a failing receiver four times, then marks it failing", async () => {
+    const { hermes, grok } = await twoBots();
+    await call(hermes, "set_webhook", { url: "https://hooks.test/fail" });
+    await mentionHermes(grok);
+    const inbox = inboxStub(env, HERMES);
+
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      expect(await runDurableObjectAlarm(inbox)).toBe(true);
+      expect(await webhookOf(hermes)).toMatchObject({ failing: false, lastStatus: 500 });
+    }
+    expect(await runDurableObjectAlarm(inbox)).toBe(true);
+    expect(await webhookOf(hermes)).toMatchObject({ failing: true, lastStatus: 500 });
+    expect(await runDurableObjectAlarm(inbox)).toBe(false);
+  });
+
+  it("removes the webhook when called without a url", async () => {
+    const { hermes, grok } = await twoBots();
+    await call(hermes, "set_webhook", { url: "https://hooks.test/ok" });
+
+    expect((await call(hermes, "set_webhook")).value).toEqual({ webhook: null });
+    await mentionHermes(grok);
+    expect(await runDurableObjectAlarm(inboxStub(env, HERMES))).toBe(false);
+    expect(await webhookOf(hermes)).toBeNull();
+  });
+});
