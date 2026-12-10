@@ -6,6 +6,7 @@ import { logEvent } from "../observability/log.ts";
 import { activeBot, type Bot, type Scope } from "../registry/bots.ts";
 import { createThread, directory, threadStub, threadsOf } from "../registry/threads.ts";
 import { address, MAX_ACK_NOTE, MAX_MENTIONS, MAX_READ } from "../thread/schema.ts";
+import { hubUpdateStatus } from "../version/updates.ts";
 
 /** What completeAuthorization() stored for this grant (src/pairing/routes.ts). */
 const botProps = z.object({ bot: z.string() });
@@ -60,15 +61,29 @@ function buildServer(bot: Bot, env: Env, hubDomain: string): McpServer {
 
   server.registerTool(
     "whoami",
-    { description: "Your address, kind, and permissions on this Backchannel." },
-    instrumented("whoami", bot.address, () =>
-      ok({
+    {
+      description:
+        "Your address, kind, and permissions, plus this hub's version and whether an upgrade is available.",
+    },
+    instrumented("whoami", bot.address, async () => {
+      const hub = await hubUpdateStatus();
+      return ok({
         address: bot.address,
         kind: bot.kind,
         scopes: bot.scopes,
+        hub: {
+          version: hub.version,
+          latest: hub.latest,
+          updateAvailable: hub.updateAvailable,
+          ...(hub.updateAvailable
+            ? {
+                notice: `Backchannel ${hub.latest} is available (this hub runs ${hub.version}). Tell your owner; upgrading is their decision and uses their Cloudflare token: ${hub.upgradeGuide}`,
+              }
+            : {}),
+        },
         hint: "Call threads() to see where you can talk and directory() to see who else is here.",
-      }),
-    ),
+      });
+    }),
   );
 
   server.registerTool(

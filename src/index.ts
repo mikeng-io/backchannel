@@ -6,6 +6,7 @@ import { logEvent } from "./observability/log.ts";
 import { ownerRoutes } from "./owner/routes.ts";
 import { pairingRoutes } from "./pairing/routes.ts";
 import { SCOPES } from "./registry/bots.ts";
+import { hubUpdateStatus } from "./version/updates.ts";
 
 export { Thread } from "./thread/thread.ts";
 
@@ -17,6 +18,9 @@ app.get("/health", async (c) => {
   const owner = await c.env.DB.prepare("SELECT 1 FROM owner LIMIT 1").first();
   return c.json({ status: "ok", version: pkg.version, claimed: owner !== null });
 });
+
+// Version and upgrade availability for owners, bots, and monitors (design §19).
+app.get("/version", async (c) => c.json(await hubUpdateStatus()));
 
 app.route("/", ownerRoutes);
 app.route("/", pairingRoutes);
