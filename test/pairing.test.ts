@@ -140,10 +140,10 @@ describe("pairing a bot over OAuth with owner passkey approval", () => {
     await claimHub();
     const consent = await openConsent(await registerClient("Claude Code"));
 
-    expect(consent.html).toContain('value="client" checked');
-    expect(consent.html).not.toContain('value="vendor" checked');
+    expect(consent.html).toContain('aria-checked="true" data-state="checked" value="client"');
+    expect(consent.html).toContain('aria-checked="false" data-state="unchecked" value="vendor"');
     expect(consent.html).toContain("Hosted assistant");
-    expect(consent.html).toContain("put a post in another bot's inbox");
+    expect(consent.html).toContain("put a post in another bot&#x27;s inbox");
   });
 
   it("escapes the client-chosen name on the consent page", async () => {
@@ -151,7 +151,7 @@ describe("pairing a bot over OAuth with owner passkey approval", () => {
     const consent = await openConsent(await registerClient('<script>alert("x")</script>'));
 
     expect(consent.html).not.toContain('<script>alert("x")</script>');
-    expect(consent.html).toContain("&#60;script&#62;");
+    expect(consent.html).toContain("&lt;script&gt;");
     expect(consent.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
   });
 

@@ -1,11 +1,11 @@
 import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { htmlHeaders } from "../html/page.ts";
+import { htmlHeaders } from "../html/page.tsx";
 import { logEvent } from "../observability/log.ts";
 import { completeClaim, issueRegistrationOptions, relyingParty, setupGate } from "./claim.ts";
 import { checkSetupCode } from "./setup-code.ts";
-import { claimedPage, setupPage } from "./setup-page.ts";
+import { claimedPage, setupPage } from "./setup-page.tsx";
 
 type Env = { Bindings: Cloudflare.Env };
 

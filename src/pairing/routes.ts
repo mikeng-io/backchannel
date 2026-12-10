@@ -6,7 +6,7 @@ import {
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { Hono } from "hono";
 import { z } from "zod";
-import { escapeHtml, htmlHeaders, htmlPage } from "../html/page.ts";
+import { htmlHeaders } from "../html/page.tsx";
 import { logEvent } from "../observability/log.ts";
 import { relyingParty } from "../owner/claim.ts";
 import { issueApprovalOptions, verifyOwnerApproval } from "../owner/passkey.ts";
@@ -19,7 +19,8 @@ import {
   suggestHandle,
 } from "../registry/bots.ts";
 import { joinLobby } from "../registry/threads.ts";
-import { consentPage } from "./consent-page.ts";
+import { consentPage } from "./consent-page.tsx";
+import { pairingErrorPage } from "./error-page.tsx";
 
 type Env = { Bindings: Cloudflare.Env & { OAUTH_PROVIDER: OAuthHelpers } };
 
@@ -44,13 +45,10 @@ const decision = z.discriminatedUnion("decision", [
 
 const errorPage = (message: string, status: number) => {
   const nonce = crypto.randomUUID();
-  return new Response(
-    htmlPage(nonce, "Pairing failed", `<h1>Pairing failed</h1><p>${escapeHtml(message)}</p>`),
-    {
-      status,
-      headers: htmlHeaders(new Headers(), nonce),
-    },
-  );
+  return new Response(pairingErrorPage(nonce, message), {
+    status,
+    headers: htmlHeaders(new Headers(), nonce),
+  });
 };
 
 /**

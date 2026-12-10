@@ -8,3 +8,6 @@ worker-configuration.d.ts
 coverage/
 .DS_Store
 dist/
+
+# Written by scripts/build-ui.ts
+src/html/generated/*.js

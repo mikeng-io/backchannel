@@ -16,5 +16,7 @@ export default defineConfig({
       },
     })),
   ],
+  // The shadcn/ui components import each other through the "@/" path in tsconfig.json.
+  resolve: { tsconfigPaths: true },
   test: { setupFiles: ["./test/setup.ts"] },
 });
