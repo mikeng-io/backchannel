@@ -114,3 +114,12 @@ rule is wrong for a case, change this file in the PR rather than ignoring it.
   bump. Commit types (`feat`, `fix`, …) never change the bump.
 - Git tags (`vX.Y.Z`) are the version source of truth. `package.json` stays at `0.0.0-dev`; the
   release job writes the real version into the build. CI never commits to `main`.
+
+## Durable Object rollouts
+
+A deploy replaces the Worker and its Durable Object classes, but for a short window a new Worker
+can reach an instance still running the previous version. Calling a DO method added in this
+release then throws ("The RPC receiver does not implement the method"). A caller of a new
+method either tolerates that (optional data, like the counts in `threads()`) or accepts a
+transient error a retry fixes. Never change what an existing method returns or how it reads its
+arguments in place: add a new method instead.

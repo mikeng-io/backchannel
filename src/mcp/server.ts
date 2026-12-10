@@ -154,8 +154,12 @@ function buildServer(bot: Bot, env: McpEnv, hubDomain: string): McpServer {
       const now = Date.now();
       const threads = await Promise.all(
         (await threadsOf(env.DB, bot.address)).map(async (t) => {
-          const c = await threadStub(env, t.id).counts(bot.address, now);
-          return c.ok ? { ...t, unread: c.unread, mentions: c.mentions } : t;
+          // Counts are optional: right after a deploy a Thread DO can still run the previous
+          // version, which lacks counts(); list the thread without them rather than fail.
+          const c = await threadStub(env, t.id)
+            .counts(bot.address, now)
+            .catch(() => null);
+          return c?.ok ? { ...t, unread: c.unread, mentions: c.mentions } : t;
         }),
       );
       return ok({ threads });
