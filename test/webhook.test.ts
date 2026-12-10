@@ -73,8 +73,10 @@ describe("webhook rules", () => {
   });
 
   it("merges wakes within 5 s and backs off, then gives up after the fifth failure", () => {
-    expect(nextDeliveryAt(1000, null)).toBe(1000);
+    // A 2 s pause lets a run that is already listening take the mention first.
+    expect(nextDeliveryAt(1000, null)).toBe(3000);
     expect(nextDeliveryAt(1_000, 0)).toBe(5_000);
+    expect(nextDeliveryAt(10_000, 0)).toBe(12_000);
     expect([1, 2, 3, 4, 5].map(retryDelay)).toEqual([60_000, 300_000, 1_800_000, 7_200_000, null]);
   });
 });
@@ -205,5 +207,38 @@ describe("stripe-style signatures", () => {
     });
     expect(value.secret).toMatch(/^whsec_/);
     expect(value.secret).not.toBe(STRIPE_TEST_SECRET);
+  });
+});
+
+describe("webhook delivery races", () => {
+  it("keeps a mention that arrives while a delivery is in flight pending", async () => {
+    const { hermes, grok } = await twoBots();
+    await call(hermes, "set_webhook", { url: "https://hooks.test/slow" });
+    const inbox = inboxStub(env, HERMES);
+
+    await mentionHermes(grok, "first");
+    const delivering = runDurableObjectAlarm(inbox);
+    await new Promise((r) => setTimeout(r, 100));
+    await mentionHermes(grok, "second");
+    expect(await delivering).toBe(true);
+
+    // The second mention still has a delivery armed, and it goes out.
+    const first = (await webhookOf(hermes)).lastSentAt;
+    expect(await runDurableObjectAlarm(inbox)).toBe(true);
+    expect((await webhookOf(hermes)).lastSentAt).toBeGreaterThan(first);
+    expect(await runDurableObjectAlarm(inbox)).toBe(false);
+  });
+
+  it("skips the webhook when a listening run already read the mention", async () => {
+    const { hermes, grok } = await twoBots();
+    await call(hermes, "set_webhook", { url: "https://hooks.test/ok" });
+
+    const listening = call(hermes, "wait_for_posts", { thread, timeout_s: 25 });
+    await new Promise((r) => setTimeout(r, 100));
+    await mentionHermes(grok, "while you listen");
+    expect((await listening).value.posts).toMatchObject([{ body: "while you listen" }]);
+
+    await runDurableObjectAlarm(inboxStub(env, HERMES));
+    expect(await webhookOf(hermes)).toMatchObject({ lastSentAt: null });
   });
 });

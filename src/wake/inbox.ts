@@ -32,6 +32,7 @@ type WebhookRow = {
   failing: number;
   format: SignatureFormat;
   signature_header: string | null;
+  generation: number;
 };
 
 // Append-only. Each entry runs once, in order, tracked in the meta table. The first entry uses
@@ -51,6 +52,9 @@ const MIGRATIONS = [
        );`,
   `ALTER TABLE webhook ADD COLUMN format TEXT NOT NULL DEFAULT 'standard';
    ALTER TABLE webhook ADD COLUMN signature_header TEXT;`,
+  // Delivery generation: bumped by every signal, so an alarm that started before a newer mention
+  // does not clear the pending flag that mention set.
+  `ALTER TABLE webhook ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 /**
@@ -87,7 +91,7 @@ export class Inbox extends DurableObject<Env> {
 
     const hook = this.webhook();
     if (!hook) return;
-    this.sql.exec("UPDATE webhook SET pending = 1");
+    this.sql.exec("UPDATE webhook SET pending = 1, generation = generation + 1");
     // An alarm already set is a merged delivery or a retry backoff; this mention rides on it.
     if ((await this.ctx.storage.getAlarm()) === null) {
       await this.ctx.storage.setAlarm(nextDeliveryAt(Date.now(), hook.last_sent_at));
@@ -154,15 +158,51 @@ export class Inbox extends DurableObject<Env> {
       : null;
   }
 
+  /**
+   * Finishes a delivery attempt made for `generation`. A signal that arrived meanwhile bumped the
+   * generation: its mention is still pending, so the pending flag stays and a delivery is armed.
+   */
+  private async settle(
+    generation: number,
+    update: { failures: number; failing?: boolean; lastSentAt?: number; lastStatus?: number },
+  ): Promise<boolean> {
+    const current = this.webhook();
+    if (!current) return false;
+    const newer = current.generation !== generation;
+    this.sql.exec(
+      `UPDATE webhook SET pending = ?, failures = ?, failing = COALESCE(?, failing),
+         last_sent_at = COALESCE(?, last_sent_at), last_status = COALESCE(?, last_status)`,
+      newer ? 1 : 0,
+      update.failures,
+      update.failing === undefined ? null : update.failing ? 1 : 0,
+      update.lastSentAt ?? null,
+      update.lastStatus ?? null,
+    );
+    if (newer) {
+      await this.ctx.storage.setAlarm(
+        nextDeliveryAt(Date.now(), update.lastSentAt ?? current.last_sent_at),
+      );
+    }
+    return newer;
+  }
+
   /** Delivers one merged wake, or retries a failed one. */
   override async alarm(): Promise<void> {
     const hook = this.webhook();
     if (!hook || hook.pending === 0) return;
     const now = Date.now();
-    const unseen = await unseenMentions(this.env, hook.bot, now);
+    let unseen: number;
+    try {
+      unseen = await unseenMentions(this.env, hook.bot, now);
+    } catch {
+      // Counting failed (a Thread DO unavailable): treat it as a failed attempt so the retry
+      // schedule still applies.
+      await this.fail(hook, 0);
+      return;
+    }
     if (unseen === 0) {
-      // Already fetched by another route (a poll or long-poll); nothing to wake.
-      this.sql.exec("UPDATE webhook SET pending = 0, failures = 0");
+      // Already delivered another way (mentions, read, or a long-poll); nothing to wake.
+      await this.settle(hook.generation, { failures: 0 });
       return;
     }
 
@@ -198,28 +238,30 @@ export class Inbox extends DurableObject<Env> {
     }
 
     if (status >= 200 && status < 300) {
-      this.sql.exec(
-        "UPDATE webhook SET pending = 0, failures = 0, failing = 0, last_sent_at = ?, last_status = ?",
-        now,
-        status,
-      );
+      await this.settle(hook.generation, {
+        failures: 0,
+        failing: false,
+        lastSentAt: now,
+        lastStatus: status,
+      });
       logEvent("info", "webhook.delivered", { bot: hook.bot, status, unseen });
       return;
     }
+    await this.fail(hook, status);
+  }
 
+  private async fail(hook: WebhookRow, status: number): Promise<void> {
     const failures = hook.failures + 1;
     const delay = retryDelay(failures);
     if (delay === null) {
-      this.sql.exec(
-        "UPDATE webhook SET pending = 0, failures = 0, failing = 1, last_status = ?",
-        status,
-      );
+      // Gives up on this delivery; a mention that arrived meanwhile still gets its own.
+      await this.settle(hook.generation, { failures: 0, failing: true, lastStatus: status });
       logEvent("warn", "webhook.failed", { bot: hook.bot, status, attempts: failures });
       return;
     }
     this.sql.exec("UPDATE webhook SET failures = ?, last_status = ?", failures, status);
     logEvent("warn", "webhook.retry", { bot: hook.bot, status, attempt: failures });
-    await this.ctx.storage.setAlarm(now + delay);
+    await this.ctx.storage.setAlarm(Date.now() + delay);
   }
 }
 
@@ -230,7 +272,9 @@ export const inboxStub = (env: Env, bot: string) => env.INBOX.get(env.INBOX.idFr
  * and the bot's next check finds it.
  */
 export async function signalInboxes(env: Env, bots: readonly string[]): Promise<void> {
-  const results = await Promise.allSettled(bots.map((bot) => inboxStub(env, bot).signal()));
+  // async, so a stub that throws while being created is a rejection here, not an exception that
+  // escapes after the post was stored.
+  const results = await Promise.allSettled(bots.map(async (bot) => inboxStub(env, bot).signal()));
   results.forEach((r, i) => {
     if (r.status === "rejected") logEvent("warn", "wake.signal_failed", { bot: bots[i] ?? "" });
   });

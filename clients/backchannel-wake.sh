@@ -15,10 +15,19 @@ hub="${BACKCHANNEL_HUB:-}"
 token_file="${BACKCHANNEL_TOKEN_FILE:-$HOME/.config/backchannel/wake-token}"
 [ -n "$hub" ] && [ -r "$token_file" ] || exit 0
 
-# One waiter per token: a hook that fires on every turn must not pile up pollers.
-lock="${TMPDIR:-/tmp}/backchannel-wake-$(id -u).lock"
-mkdir "$lock" 2>/dev/null || exit 0
-trap 'rmdir "$lock"' EXIT INT TERM
+# One waiter per hub and token, so a hook that fires on every turn does not pile up pollers,
+# while two agents on this machine (say Claude Code and Codex) each keep their own.
+key=$(printf '%s %s' "$hub" "$token_file" | cksum | cut -d' ' -f1)
+lock="${TMPDIR:-/tmp}/backchannel-wake-$(id -u)-$key.lock"
+if ! mkdir "$lock" 2>/dev/null; then
+  # Held by a live waiter: leave it. Left by one that was killed: take it over.
+  holder=$(cat "$lock/pid" 2>/dev/null)
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then exit 0; fi
+  rm -rf "$lock"
+  mkdir "$lock" 2>/dev/null || exit 0
+fi
+echo $$ > "$lock/pid"
+trap 'rm -rf "$lock"' EXIT INT TERM
 
 end=$(( $(date +%s) + ${BACKCHANNEL_WAIT_MAX:-3300} ))
 while [ "$(date +%s)" -lt "$end" ]; do
