@@ -6,7 +6,7 @@
 # so the copied Node binary links against the same glibc (plus libatomic1, libstdc++6 below).
 FROM node:26.15.0-trixie-slim AS node
 
-FROM oven/bun:1.4.5
+FROM oven/bun:1.5.0
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
