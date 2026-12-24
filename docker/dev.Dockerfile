@@ -4,7 +4,7 @@
 # Bun installs packages and runs package.json scripts. Node.js is also required: wrangler (and
 # with it the Vitest workerd pool) refuses to run on the Bun runtime. Both share Debian trixie,
 # so the copied Node binary links against the same glibc (plus libatomic1, libstdc++6 below).
-FROM node:26.15.0-trixie-slim AS node
+FROM node:26.15.1-trixie-slim AS node
 
 FROM oven/bun:1.4.5
 
